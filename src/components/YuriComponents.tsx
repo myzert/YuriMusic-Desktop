@@ -9,11 +9,15 @@ import {
   View,
 } from 'react-native';
 import {
+  Check,
+  ChevronLeft,
   Download,
   Heart,
   Home,
   Library,
   Maximize2,
+  Music,
+  PanelRight,
   Pause,
   Play,
   Plus,
@@ -25,8 +29,6 @@ import {
   SkipForward,
   Video,
   Volume2,
-  Music,
-  Check,
 } from 'lucide-react';
 import { useYuri } from '../context/YuriContext';
 import { getHighResThumbnail, YuriTrack } from '../types/models';
@@ -40,6 +42,58 @@ export function formatMs(ms: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
+export const LikedSongsArt: React.FC<{ size?: number; iconSize?: number; radius?: number }> = ({
+  size = 48,
+  iconSize = 22,
+  radius = 10,
+}) => (
+  <div
+    style={{
+      width: size,
+      height: size,
+      borderRadius: radius,
+      background: 'linear-gradient(135deg, #450AF5 0%, #8E8EE5 55%, #C4EFD9 100%)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    }}
+  >
+    <Heart size={iconSize} color="#FFFFFF" fill="#FFFFFF" />
+  </div>
+);
+
+export const NowPlayingOverlay: React.FC<{ isPlaying: boolean; accent: string }> = ({
+  isPlaying,
+  accent,
+}) => (
+  <div
+    style={{
+      position: 'absolute',
+      inset: 0,
+      backgroundColor: 'rgba(0,0,0,0.48)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 3,
+      borderRadius: 8,
+    }}
+  >
+    {[10, 16, 12].map((h, i) => (
+      <div
+        key={i}
+        style={{
+          width: 3,
+          height: isPlaying ? h : 5,
+          backgroundColor: accent,
+          borderRadius: 2,
+          transition: 'height 0.2s ease',
+        }}
+      />
+    ))}
+  </div>
+);
+
 export const BrutalistBox: React.FC<{
   children: React.ReactNode;
   style?: object;
@@ -50,10 +104,10 @@ export const BrutalistBox: React.FC<{
     <View
       style={[
         {
-          backgroundColor: elevated ? palette.surfaceElevated : palette.surface,
-          borderColor: palette.border,
+          backgroundColor: elevated ? palette.surfaceContainerHigh : palette.surfaceContainer,
+          borderColor: palette.outlineVariant,
           borderWidth: 1,
-          borderRadius: 10,
+          borderRadius: 16,
         },
         style,
       ]}
@@ -69,10 +123,10 @@ export const BrutalistSticker: React.FC<{ label: string; style?: object }> = ({ 
     <View
       style={[
         {
-          backgroundColor: palette.accent,
-          paddingHorizontal: 8,
+          backgroundColor: palette.primaryContainer,
+          paddingHorizontal: 9,
           paddingVertical: 3,
-          borderRadius: 4,
+          borderRadius: 999,
           alignSelf: 'flex-start',
         },
         style,
@@ -80,10 +134,10 @@ export const BrutalistSticker: React.FC<{ label: string; style?: object }> = ({ 
     >
       <Text
         style={{
-          color: palette.onAccent,
+          color: palette.onPrimaryContainer,
           fontSize: 10,
           fontWeight: '800',
-          letterSpacing: 0.8,
+          letterSpacing: 0.7,
         }}
       >
         {label}
@@ -100,8 +154,16 @@ export const TrackRow: React.FC<{
   onAddToQueue?: () => void;
   rightExtra?: React.ReactNode;
 }> = ({ track, index, onPress, onArtistPress, onAddToQueue, rightExtra }) => {
-  const { palette, currentTrack, isLiked, toggleLike, store, downloadTrackOffline, downloadingIds } =
-    useYuri();
+  const {
+    palette,
+    currentTrack,
+    isPlaying,
+    isLiked,
+    toggleLike,
+    store,
+    downloadTrackOffline,
+    downloadingIds,
+  } = useYuri();
   const isCurrent = currentTrack?.id === track.id;
   const liked = isLiked(track.id);
   const isDownloaded = store.downloadedTracks.some((d) => d.track.id === track.id);
@@ -114,9 +176,8 @@ export const TrackRow: React.FC<{
       style={[
         styles.trackRow,
         {
-          backgroundColor: isCurrent ? palette.surfaceElevated : 'transparent',
-          borderColor: isCurrent ? palette.accent : 'transparent',
-          borderWidth: isCurrent ? 1 : 0,
+          backgroundColor: isCurrent ? palette.primaryContainer : 'transparent',
+          borderRadius: 12,
         },
       ]}
     >
@@ -125,7 +186,7 @@ export const TrackRow: React.FC<{
           style={{
             width: 26,
             textAlign: 'center',
-            color: isCurrent ? palette.accent : palette.muted,
+            color: isCurrent ? palette.primary : palette.muted,
             fontSize: 12,
             fontWeight: '700',
           }}
@@ -133,26 +194,26 @@ export const TrackRow: React.FC<{
           {index + 1}
         </Text>
       )}
-      <Image
-        source={{ uri: getHighResThumbnail(track) }}
-        style={[styles.trackThumb, { backgroundColor: palette.surfaceElevated }]}
-      />
+      <View style={{ position: 'relative' }}>
+        <Image
+          source={{ uri: getHighResThumbnail(track) }}
+          style={[styles.trackThumb, { backgroundColor: palette.surfaceContainerHigh }]}
+        />
+        {isCurrent && <NowPlayingOverlay isPlaying={isPlaying} accent={palette.primary} />}
+      </View>
+
       <View style={styles.trackMeta}>
         <Text
           numberOfLines={1}
           style={{
-            color: isCurrent ? palette.accent : palette.ink,
+            color: isCurrent ? palette.primary : palette.ink,
             fontSize: 14,
             fontWeight: '700',
           }}
         >
           {track.title}
         </Text>
-        <TouchableOpacity
-          disabled={!onArtistPress}
-          onPress={onArtistPress}
-          activeOpacity={0.7}
-        >
+        <TouchableOpacity disabled={!onArtistPress} onPress={onArtistPress} activeOpacity={0.7}>
           <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
             {track.artist}
             {track.album ? ` • ${track.album}` : ''}
@@ -161,15 +222,18 @@ export const TrackRow: React.FC<{
       </View>
 
       <View style={styles.trackActions}>
-        {isDownloaded && <Check size={14} color={palette.accent} />}
-        {!isDownloaded && (
+        {isDownloaded ? (
+          <View style={[styles.badgeCircle, { backgroundColor: palette.primaryContainer }]}>
+            <Check size={12} color={palette.primary} />
+          </View>
+        ) : (
           <TouchableOpacity
             onPress={() => downloadTrackOffline(track)}
             style={styles.iconBtn}
             disabled={isDownloading}
           >
             {isDownloading ? (
-              <ActivityIndicator size="small" color={palette.accent} />
+              <ActivityIndicator size="small" color={palette.primary} />
             ) : (
               <Download size={16} color={palette.muted} />
             )}
@@ -178,8 +242,8 @@ export const TrackRow: React.FC<{
         <TouchableOpacity onPress={() => toggleLike(track)} style={styles.iconBtn}>
           <Heart
             size={16}
-            color={liked ? palette.accent : palette.muted}
-            fill={liked ? palette.accent : 'none'}
+            color={liked ? palette.primary : palette.muted}
+            fill={liked ? palette.primary : 'none'}
           />
         </TouchableOpacity>
         {onAddToQueue && (
@@ -198,6 +262,45 @@ export const TrackRow: React.FC<{
   );
 };
 
+export const TopBar: React.FC = () => {
+  const { palette, openArtist, openPlaylist, setOpenArtist, setOpenPlaylist, store, updateStore } =
+    useYuri();
+  const canGoBack = Boolean(openArtist || openPlaylist);
+
+  return (
+    <View style={[styles.topBar, { backgroundColor: palette.background }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        {canGoBack && (
+          <TouchableOpacity
+            onPress={() => {
+              setOpenArtist(null);
+              setOpenPlaylist(null);
+            }}
+            style={[styles.circleIconBtn, { backgroundColor: palette.surfaceContainerHigh }]}
+          >
+            <ChevronLeft size={18} color={palette.ink} />
+          </TouchableOpacity>
+        )}
+        {store.privateSession && <BrutalistSticker label="PRIVATE SESSION" />}
+      </View>
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <TouchableOpacity
+          onPress={() => updateStore((p) => ({ ...p, isMangaLight: !p.isMangaLight }))}
+          style={[
+            styles.m3Chip,
+            { backgroundColor: palette.surfaceContainerHigh, borderColor: palette.outlineVariant },
+          ]}
+        >
+          <Text style={{ color: palette.ink, fontSize: 11, fontWeight: '700' }}>
+            {store.isMangaLight ? 'Manga Paper' : 'Dark Ink'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+};
+
 export const Sidebar: React.FC = () => {
   const {
     palette,
@@ -207,14 +310,34 @@ export const Sidebar: React.FC = () => {
     setOpenPlaylist,
     store,
     navigateToPlaylist,
+    createPlaylist,
   } = useYuri();
 
-  const navItems: { key: 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS'; label: string; icon: React.ReactNode }[] = [
-    { key: 'HOME', label: 'Home', icon: <Home size={18} color={activeTab === 'HOME' ? palette.onAccent : palette.ink} /> },
-    { key: 'SEARCH', label: 'Search', icon: <Search size={18} color={activeTab === 'SEARCH' ? palette.onAccent : palette.ink} /> },
-    { key: 'VIDEOS', label: 'Videos', icon: <Video size={18} color={activeTab === 'VIDEOS' ? palette.onAccent : palette.ink} /> },
-    { key: 'LIBRARY', label: 'Your Library', icon: <Library size={18} color={activeTab === 'LIBRARY' ? palette.onAccent : palette.ink} /> },
-    { key: 'SETTINGS', label: 'Settings', icon: <Settings size={18} color={activeTab === 'SETTINGS' ? palette.onAccent : palette.ink} /> },
+  const navItems: {
+    key: 'HOME' | 'SEARCH' | 'VIDEOS' | 'SETTINGS';
+    label: string;
+    icon: (active: boolean) => React.ReactNode;
+  }[] = [
+    {
+      key: 'HOME',
+      label: 'Home',
+      icon: (a) => <Home size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
+    },
+    {
+      key: 'SEARCH',
+      label: 'Search',
+      icon: (a) => <Search size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
+    },
+    {
+      key: 'VIDEOS',
+      label: 'Videos',
+      icon: (a) => <Video size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
+    },
+    {
+      key: 'SETTINGS',
+      label: 'Settings',
+      icon: (a) => <Settings size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
+    },
   ];
 
   const handleTab = (tab: 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS') => {
@@ -223,105 +346,296 @@ export const Sidebar: React.FC = () => {
     setActiveTab(tab);
   };
 
-  const pinnedPlaylists = store.playlists.filter((p) => p.isPinned);
+  return (
+    <View style={styles.sidebarShell}>
+      {/* Card 1: Brand + Primary Navigation (Spotify PC + Material 3) */}
+      <View style={[styles.sidebarCard, { backgroundColor: palette.surfaceContainerLow }]}>
+        <View style={styles.brandHeader}>
+          <Image source={{ uri: launcherIcon }} style={styles.brandLogo} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: palette.ink, fontSize: 16, fontWeight: '900', letterSpacing: -0.4 }}>
+              YuriMusic
+            </Text>
+            <Text style={{ color: palette.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 }}>
+              MATERIAL 3 • PC
+            </Text>
+          </View>
+        </View>
+
+        <View style={{ gap: 4 }}>
+          {navItems.map((item) => {
+            const active = activeTab === item.key && !openPlaylist && !openArtist;
+            return (
+              <TouchableOpacity
+                key={item.key}
+                onPress={() => handleTab(item.key)}
+                style={[
+                  styles.navPill,
+                  {
+                    backgroundColor: active ? palette.primaryContainer : 'transparent',
+                  },
+                ]}
+              >
+                {item.icon(active)}
+                <Text
+                  style={{
+                    color: active ? palette.onPrimaryContainer : palette.ink,
+                    fontSize: 14,
+                    fontWeight: active ? '800' : '600',
+                    marginLeft: 12,
+                  }}
+                >
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Card 2: Your Library (Spotify PC style) */}
+      <View
+        style={[
+          styles.sidebarCard,
+          { flex: 1, backgroundColor: palette.surfaceContainerLow, paddingBottom: 8 },
+        ]}
+      >
+        <View style={styles.libHeader}>
+          <TouchableOpacity
+            onPress={() => handleTab('LIBRARY')}
+            style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+          >
+            <Library size={18} color={activeTab === 'LIBRARY' ? palette.primary : palette.muted} />
+            <Text
+              style={{
+                color: activeTab === 'LIBRARY' ? palette.primary : palette.ink,
+                fontSize: 14,
+                fontWeight: '800',
+                marginLeft: 10,
+              }}
+            >
+              Your Library
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              const pl = createPlaylist(`Mix #${store.playlists.length + 1}`);
+              navigateToPlaylist(pl);
+            }}
+            style={[styles.circleIconBtn, { backgroundColor: palette.surfaceContainerHigh }]}
+          >
+            <Plus size={16} color={palette.ink} />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+          <TouchableOpacity
+            onPress={() => handleTab('LIBRARY')}
+            style={[styles.libRow, { backgroundColor: palette.surfaceContainer }]}
+          >
+            <LikedSongsArt size={40} iconSize={18} radius={8} />
+            <View style={{ marginLeft: 10, flex: 1 }}>
+              <Text numberOfLines={1} style={{ color: palette.ink, fontSize: 13, fontWeight: '700' }}>
+                Liked Songs
+              </Text>
+              <Text style={{ color: palette.muted, fontSize: 11 }}>
+                Playlist • {store.likedTracks.length} songs
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          {store.playlists.map((pl) => (
+            <TouchableOpacity
+              key={pl.id}
+              onPress={() => navigateToPlaylist(pl)}
+              style={styles.libRow}
+            >
+              {pl.thumbnailUrl ? (
+                <Image source={{ uri: pl.thumbnailUrl }} style={styles.pinnedThumb} />
+              ) : (
+                <View
+                  style={[
+                    styles.pinnedThumb,
+                    {
+                      backgroundColor: palette.surfaceContainerHigh,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    },
+                  ]}
+                >
+                  <Music size={15} color={palette.muted} />
+                </View>
+              )}
+              <View style={{ marginLeft: 10, flex: 1 }}>
+                <Text numberOfLines={1} style={{ color: palette.ink, fontSize: 13, fontWeight: '600' }}>
+                  {pl.title}
+                </Text>
+                <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 11 }}>
+                  {pl.isPinned ? 'Pinned • ' : ''}
+                  {pl.tracks.length} songs
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+    </View>
+  );
+};
+
+export const NowPlayingPanel: React.FC = () => {
+  const {
+    palette,
+    currentTrack,
+    queue,
+    currentIndex,
+    playTrack,
+    syncedLyrics,
+    positionMs,
+    setFullPlayerOpen,
+    navigateToArtist,
+    artworkTint,
+  } = useYuri();
+
+  if (!currentTrack) return null;
+
+  const activeLyricIdx = syncedLyrics.findIndex((l, i) => {
+    const next = syncedLyrics[i + 1];
+    return positionMs >= l.timeMs && (!next || positionMs < next.timeMs);
+  });
+  const upcoming = queue.slice(currentIndex + 1, currentIndex + 6);
 
   return (
     <View
       style={[
-        styles.sidebar,
-        { backgroundColor: palette.surface, borderRightColor: palette.border },
+        styles.nowPlayingPanel,
+        {
+          backgroundColor: palette.surfaceContainerLow,
+        },
       ]}
     >
-      <View style={styles.brandHeader}>
-        <Image source={{ uri: launcherIcon }} style={styles.brandLogo} />
-        <View>
-          <Text style={{ color: palette.ink, fontSize: 16, fontWeight: '900', letterSpacing: -0.4 }}>
-            YuriMusic
-          </Text>
-          <BrutalistSticker label="DESKTOP" style={{ marginTop: 2 }} />
-        </View>
-      </View>
-
-      <View style={styles.navGroup}>
-        {navItems.map((item) => {
-          const active = activeTab === item.key;
-          return (
-            <TouchableOpacity
-              key={item.key}
-              onPress={() => handleTab(item.key)}
-              style={[
-                styles.navItem,
-                {
-                  backgroundColor: active ? palette.accent : 'transparent',
-                },
-              ]}
-            >
-              {item.icon}
-              <Text
-                style={{
-                  color: active ? palette.onAccent : palette.ink,
-                  fontSize: 14,
-                  fontWeight: active ? '800' : '600',
-                  marginLeft: 12,
-                }}
-              >
-                {item.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <View style={[styles.divider, { backgroundColor: palette.border }]} />
-
-      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: '800', letterSpacing: 1, paddingHorizontal: 14, marginBottom: 8 }}>
-        PINNED & QUICK
-      </Text>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 8 }}>
-        <TouchableOpacity
-          onPress={() => handleTab('LIBRARY')}
-          style={[styles.pinnedRow, { backgroundColor: palette.surfaceElevated }]}
-        >
-          <Heart size={15} color={palette.accent} fill={palette.accent} />
-          <View style={{ marginLeft: 10, flex: 1 }}>
-            <Text numberOfLines={1} style={{ color: palette.ink, fontSize: 13, fontWeight: '700' }}>
-              Liked Songs
-            </Text>
-            <Text style={{ color: palette.muted, fontSize: 11 }}>
-              {store.likedTracks.length} tracks
-            </Text>
-          </View>
-        </TouchableOpacity>
-
-        {pinnedPlaylists.map((pl) => (
-          <TouchableOpacity
-            key={pl.id}
-            onPress={() => navigateToPlaylist(pl)}
-            style={styles.pinnedRow}
-          >
-            {pl.thumbnailUrl ? (
-              <Image source={{ uri: pl.thumbnailUrl }} style={styles.pinnedThumb} />
-            ) : (
-              <View style={[styles.pinnedThumb, { backgroundColor: palette.surfaceElevated, alignItems: 'center', justifyContent: 'center' }]}>
-                <Music size={14} color={palette.muted} />
-              </View>
-            )}
-            <View style={{ marginLeft: 10, flex: 1 }}>
-              <Text numberOfLines={1} style={{ color: palette.ink, fontSize: 13, fontWeight: '600' }}>
-                {pl.title}
-              </Text>
-              <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 11 }}>
-                {pl.tracks.length} tracks
-              </Text>
-            </View>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, gap: 14 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={{ color: palette.ink, fontSize: 14, fontWeight: '800' }}>Now Playing</Text>
+          <TouchableOpacity onPress={() => setFullPlayerOpen(true)}>
+            <Maximize2 size={15} color={palette.muted} />
           </TouchableOpacity>
-        ))}
+        </View>
+
+        <View
+          style={{
+            borderRadius: 14,
+            overflow: 'hidden',
+            backgroundColor: artworkTint || palette.surfaceContainerHigh,
+            padding: 10,
+          }}
+        >
+          <Image
+            source={{ uri: getHighResThumbnail(currentTrack) }}
+            style={{ width: '100%', aspectRatio: 1, borderRadius: 10 }}
+          />
+          <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900', marginTop: 10 }}>
+            {currentTrack.title}
+          </Text>
+          <TouchableOpacity onPress={() => navigateToArtist(currentTrack.artist, currentTrack.artistBrowseId)}>
+            <Text numberOfLines={1} style={{ color: 'rgba(255,255,255,0.82)', fontSize: 13, marginTop: 2 }}>
+              {currentTrack.artist}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Synced Lyrics Preview */}
+        {syncedLyrics.length > 0 && (
+          <TouchableOpacity
+            onPress={() => setFullPlayerOpen(true)}
+            style={[styles.npCard, { backgroundColor: palette.surfaceContainer }]}
+          >
+            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800', marginBottom: 6 }}>
+              LIVE LYRICS
+            </Text>
+            <Text numberOfLines={3} style={{ color: palette.ink, fontSize: 14, fontWeight: '700', lineHeight: 20 }}>
+              {activeLyricIdx >= 0 ? syncedLyrics[activeLyricIdx].text : syncedLyrics[0].text}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Next in Queue */}
+        {upcoming.length > 0 && (
+          <View style={[styles.npCard, { backgroundColor: palette.surfaceContainer }]}>
+            <Text style={{ color: palette.muted, fontSize: 11, fontWeight: '800', marginBottom: 8 }}>
+              NEXT IN QUEUE
+            </Text>
+            {upcoming.map((t, idx) => (
+              <TouchableOpacity
+                key={`${t.id}_${idx}`}
+                onPress={() => playTrack(t, queue, currentIndex + 1 + idx)}
+                style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 6, gap: 10 }}
+              >
+                <Image source={{ uri: getHighResThumbnail(t) }} style={{ width: 36, height: 36, borderRadius: 6 }} />
+                <View style={{ flex: 1 }}>
+                  <Text numberOfLines={1} style={{ color: palette.ink, fontSize: 12, fontWeight: '700' }}>
+                    {t.title}
+                  </Text>
+                  <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 11 }}>
+                    {t.artist}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
       </ScrollView>
     </View>
   );
 };
 
-export const MiniPlayerBar: React.FC = () => {
+export const MobileBottomNav: React.FC = () => {
+  const { palette, activeTab, setActiveTab, setOpenArtist, setOpenPlaylist } = useYuri();
+  const items: { key: 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY'; label: string; icon: (a: boolean) => React.ReactNode }[] = [
+    { key: 'HOME', label: 'Home', icon: (a) => <Home size={20} color={a ? palette.primary : palette.muted} /> },
+    { key: 'SEARCH', label: 'Search', icon: (a) => <Search size={20} color={a ? palette.primary : palette.muted} /> },
+    { key: 'VIDEOS', label: 'Videos', icon: (a) => <Video size={20} color={a ? palette.primary : palette.muted} /> },
+    { key: 'LIBRARY', label: 'Library', icon: (a) => <Library size={20} color={a ? palette.primary : palette.muted} /> },
+  ];
+
+  return (
+    <View
+      style={[
+        styles.mobileNav,
+        { backgroundColor: palette.surfaceContainerLow, borderTopColor: palette.outlineVariant },
+      ]}
+    >
+      {items.map((it) => {
+        const active = activeTab === it.key;
+        return (
+          <TouchableOpacity
+            key={it.key}
+            onPress={() => {
+              setOpenArtist(null);
+              setOpenPlaylist(null);
+              setActiveTab(it.key);
+            }}
+            style={styles.mobileNavItem}
+          >
+            <View
+              style={[
+                styles.mobileNavPill,
+                { backgroundColor: active ? palette.primaryContainer : 'transparent' },
+              ]}
+            >
+              {it.icon(active)}
+            </View>
+            <Text style={{ color: active ? palette.ink : palette.muted, fontSize: 11, fontWeight: active ? '800' : '600', marginTop: 2 }}>
+              {it.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+};
+
+export const MiniPlayerBar: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
   const {
     palette,
     currentTrack,
@@ -344,6 +658,8 @@ export const MiniPlayerBar: React.FC = () => {
     isLiked,
     toggleLike,
     setFullPlayerOpen,
+    nowPlayingOpen,
+    setNowPlayingOpen,
     navigateToArtist,
   } = useYuri();
 
@@ -352,11 +668,11 @@ export const MiniPlayerBar: React.FC = () => {
       <View
         style={[
           styles.miniPlayer,
-          { backgroundColor: palette.surface, borderTopColor: palette.border, justifyContent: 'center' },
+          { backgroundColor: palette.background, justifyContent: 'center', height: isMobile ? 54 : 74 },
         ]}
       >
-        <Text style={{ color: palette.muted, fontSize: 13, fontWeight: '600' }}>
-          Select a track to start listening on YuriMusic Desktop
+        <Text style={{ color: palette.muted, fontSize: 12, fontWeight: '600' }}>
+          Pick a track to start listening on YuriMusic
         </Text>
       </View>
     );
@@ -365,20 +681,62 @@ export const MiniPlayerBar: React.FC = () => {
   const liked = isLiked(currentTrack.id);
   const progressPct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
+  if (isMobile) {
+    return (
+      <TouchableOpacity
+        onPress={() => setFullPlayerOpen(true)}
+        activeOpacity={0.9}
+        style={[
+          styles.mobileMiniPlayer,
+          { backgroundColor: palette.surfaceContainerHigh, borderColor: palette.outlineVariant },
+        ]}
+      >
+        <Image source={{ uri: getHighResThumbnail(currentTrack) }} style={{ width: 44, height: 44, borderRadius: 8 }} />
+        <View style={{ flex: 1, marginLeft: 10 }}>
+          <Text numberOfLines={1} style={{ color: palette.ink, fontSize: 13, fontWeight: '800' }}>
+            {currentTrack.title}
+          </Text>
+          <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 11 }}>
+            {currentTrack.artist}
+          </Text>
+        </View>
+        <TouchableOpacity onPress={() => toggleLike(currentTrack)} style={{ padding: 8 }}>
+          <Heart size={18} color={liked ? palette.primary : palette.muted} fill={liked ? palette.primary : 'none'} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={togglePlayPause}
+          style={[styles.playCircle, { backgroundColor: palette.primary }]}
+        >
+          {isPlaying ? (
+            <Pause size={16} color={palette.onPrimary} fill={palette.onPrimary} />
+          ) : (
+            <Play size={16} color={palette.onPrimary} fill={palette.onPrimary} />
+          )}
+        </TouchableOpacity>
+        <View
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            left: 8,
+            right: 8,
+            height: 2,
+            backgroundColor: palette.outlineVariant,
+            borderRadius: 2,
+            overflow: 'hidden',
+          }}
+        >
+          <View style={{ height: 2, width: `${progressPct}%` as unknown as number, backgroundColor: palette.primary }} />
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
   return (
-    <View
-      style={[
-        styles.miniPlayer,
-        { backgroundColor: palette.surface, borderTopColor: palette.border },
-      ]}
-    >
+    <View style={[styles.miniPlayer, { backgroundColor: palette.background }]}>
       {/* Left: Track info */}
       <View style={styles.miniLeft}>
         <TouchableOpacity onPress={() => setFullPlayerOpen(true)} activeOpacity={0.8}>
-          <Image
-            source={{ uri: getHighResThumbnail(currentTrack) }}
-            style={styles.miniCover}
-          />
+          <Image source={{ uri: getHighResThumbnail(currentTrack) }} style={styles.miniCover} />
         </TouchableOpacity>
         <View style={{ flex: 1, marginLeft: 12 }}>
           <TouchableOpacity onPress={() => setFullPlayerOpen(true)}>
@@ -386,9 +744,7 @@ export const MiniPlayerBar: React.FC = () => {
               {currentTrack.title}
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => navigateToArtist(currentTrack.artist, currentTrack.artistBrowseId)}
-          >
+          <TouchableOpacity onPress={() => navigateToArtist(currentTrack.artist, currentTrack.artistBrowseId)}>
             <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
               {currentTrack.artist}
             </Text>
@@ -397,43 +753,40 @@ export const MiniPlayerBar: React.FC = () => {
         <TouchableOpacity onPress={() => toggleLike(currentTrack)} style={styles.iconBtn}>
           <Heart
             size={18}
-            color={liked ? palette.accent : palette.muted}
-            fill={liked ? palette.accent : 'none'}
+            color={liked ? palette.primary : palette.muted}
+            fill={liked ? palette.primary : 'none'}
           />
         </TouchableOpacity>
       </View>
 
-      {/* Center: Controls & Seekbar */}
+      {/* Center: Spotify PC Controls + M3 FAB */}
       <View style={styles.miniCenter}>
         <View style={styles.controlsRow}>
           <TouchableOpacity onPress={toggleShuffle} style={styles.iconBtn}>
-            <Shuffle size={16} color={shuffle ? palette.accent : palette.muted} />
+            <Shuffle size={16} color={shuffle ? palette.primary : palette.muted} />
           </TouchableOpacity>
           <TouchableOpacity onPress={skipPrev} style={styles.iconBtn}>
             <SkipBack size={20} color={palette.ink} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={togglePlayPause}
-            style={[styles.playCircle, { backgroundColor: palette.accent }]}
+            style={[styles.playCircle, { backgroundColor: palette.primary }]}
           >
             {isBuffering ? (
-              <ActivityIndicator size="small" color={palette.onAccent} />
+              <ActivityIndicator size="small" color={palette.onPrimary} />
             ) : isPlaying ? (
-              <Pause size={18} color={palette.onAccent} fill={palette.onAccent} />
+              <Pause size={18} color={palette.onPrimary} fill={palette.onPrimary} />
             ) : (
-              <Play size={18} color={palette.onAccent} fill={palette.onAccent} />
+              <Play size={18} color={palette.onPrimary} fill={palette.onPrimary} />
             )}
           </TouchableOpacity>
           <TouchableOpacity onPress={skipNext} style={styles.iconBtn}>
             <SkipForward size={20} color={palette.ink} />
           </TouchableOpacity>
           <TouchableOpacity onPress={cycleRepeat} style={styles.iconBtn}>
-            <Repeat
-              size={16}
-              color={repeatMode !== 'OFF' ? palette.accent : palette.muted}
-            />
+            <Repeat size={16} color={repeatMode !== 'OFF' ? palette.primary : palette.muted} />
             {repeatMode === 'ONE' && (
-              <Text style={{ color: palette.accent, fontSize: 9, fontWeight: '900', marginLeft: 2 }}>
+              <Text style={{ color: palette.primary, fontSize: 9, fontWeight: '900', marginLeft: 2 }}>
                 1
               </Text>
             )}
@@ -453,7 +806,7 @@ export const MiniPlayerBar: React.FC = () => {
               onChange={(e) => seekTo(Number(e.target.value))}
               style={{
                 width: '100%',
-                accentColor: palette.accent,
+                accentColor: palette.primary,
                 cursor: 'pointer',
                 height: 4,
               }}
@@ -465,21 +818,28 @@ export const MiniPlayerBar: React.FC = () => {
         </View>
       </View>
 
-      {/* Right: Mode, Volume, Expand */}
+      {/* Right: Now Playing toggle, Mode, Volume, Expand */}
       <View style={styles.miniRight}>
+        <TouchableOpacity
+          onPress={() => setNowPlayingOpen(!nowPlayingOpen)}
+          style={styles.iconBtn}
+        >
+          <PanelRight size={17} color={nowPlayingOpen ? palette.primary : palette.muted} />
+        </TouchableOpacity>
+
         <TouchableOpacity
           onPress={() => setPlayerMode(playerMode === 'AUDIO' ? 'VIDEO' : 'AUDIO')}
           style={[
             styles.modeBadge,
             {
-              backgroundColor: playerMode === 'VIDEO' ? palette.accent : palette.surfaceElevated,
-              borderColor: palette.border,
+              backgroundColor: playerMode === 'VIDEO' ? palette.primaryContainer : palette.surfaceContainerHigh,
+              borderColor: playerMode === 'VIDEO' ? palette.primary : palette.outlineVariant,
             },
           ]}
         >
           <Text
             style={{
-              color: playerMode === 'VIDEO' ? palette.onAccent : palette.ink,
+              color: playerMode === 'VIDEO' ? palette.onPrimaryContainer : palette.ink,
               fontSize: 10,
               fontWeight: '800',
             }}
@@ -497,90 +857,109 @@ export const MiniPlayerBar: React.FC = () => {
             step={0.02}
             value={volume}
             onChange={(e) => setVolume(Number(e.target.value))}
-            style={{ width: 80, marginLeft: 6, accentColor: palette.accent, cursor: 'pointer' }}
+            style={{ width: 76, marginLeft: 6, accentColor: palette.primary, cursor: 'pointer' }}
           />
         </View>
 
         <TouchableOpacity onPress={() => setFullPlayerOpen(true)} style={styles.iconBtn}>
-          <Maximize2 size={18} color={palette.ink} />
+          <Maximize2 size={17} color={palette.ink} />
         </TouchableOpacity>
       </View>
-
-      {/* Thin top progress indicator */}
-      <View
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          height: 2,
-          width: `${progressPct}%` as unknown as number,
-          backgroundColor: palette.accent,
-        }}
-      />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  sidebar: {
-    width: 230,
-    borderRightWidth: 1,
-    paddingTop: 18,
-    paddingBottom: 12,
+  sidebarShell: {
+    width: 262,
+    gap: 8,
+    paddingLeft: 8,
+    paddingTop: 8,
+  },
+  sidebarCard: {
+    borderRadius: 16,
+    padding: 12,
   },
   brandHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 20,
+    marginBottom: 14,
+    paddingHorizontal: 4,
     gap: 10,
   },
   brandLogo: {
     width: 38,
     height: 38,
-    borderRadius: 8,
+    borderRadius: 10,
   },
-  navGroup: {
-    paddingHorizontal: 10,
-    gap: 4,
-  },
-  navItem: {
+  navPill: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    paddingHorizontal: 14,
+    borderRadius: 24,
   },
-  divider: {
-    height: 1,
-    marginVertical: 14,
-    marginHorizontal: 14,
+  libHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    paddingHorizontal: 4,
   },
-  pinnedRow: {
+  circleIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  libRow: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: 8,
-    borderRadius: 8,
+    borderRadius: 12,
     marginBottom: 4,
   },
   pinnedThumb: {
-    width: 34,
-    height: 34,
-    borderRadius: 6,
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+  },
+  topBar: {
+    height: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+  },
+  m3Chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  nowPlayingPanel: {
+    width: 296,
+    borderRadius: 16,
+    marginRight: 8,
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  npCard: {
+    borderRadius: 14,
+    padding: 12,
   },
   trackRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 8,
     paddingHorizontal: 10,
-    borderRadius: 8,
     marginBottom: 4,
     gap: 10,
   },
   trackThumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 6,
+    width: 46,
+    height: 46,
+    borderRadius: 8,
   },
   trackMeta: {
     flex: 1,
@@ -590,18 +969,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  badgeCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   iconBtn: {
     padding: 6,
     flexDirection: 'row',
     alignItems: 'center',
   },
   miniPlayer: {
-    height: 82,
-    borderTopWidth: 1,
+    height: 84,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    position: 'relative',
   },
   miniLeft: {
     flex: 1,
@@ -610,9 +994,9 @@ const styles = StyleSheet.create({
     maxWidth: 320,
   },
   miniCover: {
-    width: 52,
-    height: 52,
-    borderRadius: 8,
+    width: 54,
+    height: 54,
+    borderRadius: 10,
   },
   miniCenter: {
     flex: 2,
@@ -626,9 +1010,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   playCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -644,16 +1028,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 10,
-    maxWidth: 280,
+    maxWidth: 290,
   },
   modeBadge: {
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 6,
+    borderRadius: 14,
     borderWidth: 1,
   },
   volumeBox: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  mobileMiniPlayer: {
+    marginHorizontal: 8,
+    marginBottom: 6,
+    padding: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  mobileNav: {
+    height: 64,
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+  },
+  mobileNavItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mobileNavPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    borderRadius: 16,
   },
 });

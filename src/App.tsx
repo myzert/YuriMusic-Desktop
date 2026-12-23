@@ -1,6 +1,12 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { MiniPlayerBar, Sidebar } from './components/YuriComponents';
+import {
+  MiniPlayerBar,
+  MobileBottomNav,
+  NowPlayingPanel,
+  Sidebar,
+  TopBar,
+} from './components/YuriComponents';
 import { useYuri, YuriProvider } from './context/YuriContext';
 import { ArtistProfileScreen } from './screens/ArtistProfileScreen';
 import { FullPlayerModal } from './screens/FullPlayerModal';
@@ -13,12 +19,31 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { VideosScreen } from './screens/VideosScreen';
 
 const MainShell: React.FC = () => {
-  const { store, storeLoaded, palette, activeTab, openArtist, openPlaylist } = useYuri();
+  const {
+    store,
+    storeLoaded,
+    palette,
+    activeTab,
+    openArtist,
+    openPlaylist,
+    currentTrack,
+    nowPlayingOpen,
+  } = useYuri();
+
+  const [winWidth, setWinWidth] = useState(
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+
+  useEffect(() => {
+    const onResize = () => setWinWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   if (!storeLoaded) {
     return (
       <View style={[styles.center, { backgroundColor: palette.background }]}>
-        <ActivityIndicator size="large" color={palette.accent} />
+        <ActivityIndicator size="large" color={palette.primary} />
       </View>
     );
   }
@@ -26,6 +51,9 @@ const MainShell: React.FC = () => {
   if (!store.onboardingDone) {
     return <OnboardingScreen />;
   }
+
+  const isMobile = winWidth < 760;
+  const showRightPanel = !isMobile && winWidth >= 1120 && nowPlayingOpen && Boolean(currentTrack);
 
   const renderMainContent = () => {
     if (openArtist) return <ArtistProfileScreen artist={openArtist} />;
@@ -48,10 +76,25 @@ const MainShell: React.FC = () => {
   return (
     <View style={[styles.appRoot, { backgroundColor: palette.background }]}>
       <View style={styles.workspace}>
-        <Sidebar />
-        <View style={styles.contentArea}>{renderMainContent()}</View>
+        {!isMobile && <Sidebar />}
+        <View
+          style={[
+            styles.centerShell,
+            {
+              backgroundColor: palette.surfaceContainerLow,
+              borderRadius: isMobile ? 0 : 16,
+              margin: isMobile ? 0 : 8,
+              marginBottom: 0,
+            },
+          ]}
+        >
+          <TopBar />
+          <View style={styles.contentArea}>{renderMainContent()}</View>
+        </View>
+        {showRightPanel && <NowPlayingPanel />}
       </View>
-      <MiniPlayerBar />
+      <MiniPlayerBar isMobile={isMobile} />
+      {isMobile && <MobileBottomNav />}
       <FullPlayerModal />
     </View>
   );
@@ -74,6 +117,10 @@ const styles = StyleSheet.create({
   workspace: {
     flex: 1,
     flexDirection: 'row',
+    overflow: 'hidden',
+  },
+  centerShell: {
+    flex: 1,
     overflow: 'hidden',
   },
   contentArea: {

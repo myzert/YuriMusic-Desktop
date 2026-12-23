@@ -254,6 +254,25 @@ export const ONBOARDING_GENRES = [
   'Lo-Fi Chill',
 ];
 
+export const BROWSE_TILES: { title: string; query: string; color: string }[] = [
+  { title: 'J-Rock', query: 'japanese rock', color: '#E13300' },
+  { title: 'Anime', query: 'anime opening songs', color: '#8D67AB' },
+  { title: 'Pop', query: 'top pop hits', color: '#1E3264' },
+  { title: 'Indie', query: 'indie rock', color: '#608108' },
+  { title: 'City Pop', query: 'japanese city pop', color: '#E8115B' },
+  { title: 'Vocaloid', query: 'vocaloid hits', color: '#148A08' },
+  { title: 'Shoegaze', query: 'shoegaze', color: '#503750' },
+  { title: 'Lo-Fi', query: 'lofi chill beats', color: '#477D95' },
+  { title: 'K-Pop', query: 'kpop hits', color: '#DC148C' },
+  { title: 'Hip-Hop', query: 'hip hop hits', color: '#BA5D07' },
+  { title: 'Acoustic', query: 'acoustic covers', color: '#7D4B32' },
+  { title: 'Workout', query: 'workout rock energy', color: '#777777' },
+  { title: 'Chill', query: 'chill vibes', color: '#0D73EC' },
+  { title: 'Sleep', query: 'sleep piano ambient', color: '#1E3264' },
+  { title: '90s Grunge', query: '90s grunge rock', color: '#27856A' },
+  { title: 'Party', query: 'party dance hits', color: '#AF2896' },
+];
+
 export interface PersistedStore {
   isMangaLight: boolean;
   accentColor: string;

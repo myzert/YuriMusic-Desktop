@@ -8,9 +8,15 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { RefreshCw, Sparkles, X } from 'lucide-react';
+import { Play, RefreshCw, Sparkles, X } from 'lucide-react';
 import { tauriApi } from '../api/tauriBridge';
-import { BrutalistBox, BrutalistSticker, TrackRow } from '../components/YuriComponents';
+import {
+  BrutalistBox,
+  BrutalistSticker,
+  LikedSongsArt,
+  NowPlayingOverlay,
+  TrackRow,
+} from '../components/YuriComponents';
 import { useYuri } from '../context/YuriContext';
 import { getHighResThumbnail, HomeShelf, MOOD_PRESETS, YuriTrack } from '../types/models';
 
@@ -19,10 +25,13 @@ export const HomeScreen: React.FC = () => {
     palette,
     store,
     updateStore,
+    currentTrack,
+    isPlaying,
     playTrack,
     addToQueue,
     navigateToArtist,
     navigateToPlaylist,
+    setActiveTab,
   } = useYuri();
 
   const [shelves, setShelves] = useState<HomeShelf[]>([]);
@@ -66,12 +75,14 @@ export const HomeScreen: React.FC = () => {
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const todayEpochDay = Math.floor(Date.now() / 86_400_000);
   const showDailyMix = store.dailyMixDismissedDay !== todayEpochDay && shelves.length > 0;
+  const quickItems = shelves[0]?.items.slice(0, 5) ?? [];
   const dailyMixTrack = shelves[0]?.items?.[0];
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: palette.background }}
+      style={{ flex: 1 }}
       contentContainerStyle={styles.container}
+      showsVerticalScrollIndicator={false}
     >
       {/* Header */}
       <View style={styles.headerRow}>
@@ -80,21 +91,24 @@ export const HomeScreen: React.FC = () => {
             {greeting}
           </Text>
           <Text style={{ color: palette.muted, fontSize: 13, marginTop: 2 }}>
-            Ad-free YouTube Music streaming • Manga ink edition
+            Ad-free YouTube Music • Material 3
           </Text>
         </View>
         <TouchableOpacity
           onPress={loadHome}
-          style={[styles.refreshBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
+          style={[
+            styles.refreshBtn,
+            { backgroundColor: palette.surfaceContainerHigh, borderColor: palette.outlineVariant },
+          ]}
         >
-          <RefreshCw size={15} color={palette.ink} />
+          <RefreshCw size={14} color={palette.ink} />
           <Text style={{ color: palette.ink, fontSize: 12, fontWeight: '700', marginLeft: 6 }}>
             Refresh
           </Text>
         </TouchableOpacity>
       </View>
 
-      {/* Mood chips */}
+      {/* Mood chips (Material 3 Filter Chips) */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -110,14 +124,13 @@ export const HomeScreen: React.FC = () => {
               style={[
                 styles.moodChip,
                 {
-                  backgroundColor: active ? palette.accent : palette.surface,
-                  borderColor: active ? palette.accent : palette.border,
+                  backgroundColor: active ? palette.primary : palette.surfaceContainerHigh,
                 },
               ]}
             >
               <Text
                 style={{
-                  color: active ? palette.onAccent : palette.ink,
+                  color: active ? palette.onPrimary : palette.ink,
                   fontSize: 13,
                   fontWeight: '700',
                 }}
@@ -129,13 +142,66 @@ export const HomeScreen: React.FC = () => {
         })}
       </ScrollView>
 
+      {/* Spotify-style Quick Grid (Liked Songs + Quick Picks) */}
+      {!selectedMood && !loading && (quickItems.length > 0 || store.likedTracks.length > 0) && (
+        <View style={styles.quickGrid}>
+          <TouchableOpacity
+            onPress={() => setActiveTab('LIBRARY')}
+            activeOpacity={0.8}
+            style={[styles.quickTile, { backgroundColor: palette.surfaceContainerHigh }]}
+          >
+            <LikedSongsArt size={52} iconSize={20} radius={8} />
+            <Text numberOfLines={1} style={{ color: palette.ink, fontSize: 13, fontWeight: '800', marginLeft: 12, flex: 1 }}>
+              Liked Songs
+            </Text>
+          </TouchableOpacity>
+
+          {quickItems.map((t, idx) => {
+            const isCurrent = currentTrack?.id === t.id;
+            return (
+              <TouchableOpacity
+                key={`quick_${t.id}_${idx}`}
+                onPress={() => playTrack(t, shelves[0].items, idx)}
+                activeOpacity={0.8}
+                style={[
+                  styles.quickTile,
+                  {
+                    backgroundColor: isCurrent ? palette.primaryContainer : palette.surfaceContainerHigh,
+                  },
+                ]}
+              >
+                <View style={{ position: 'relative' }}>
+                  <Image
+                    source={{ uri: getHighResThumbnail(t) }}
+                    style={{ width: 52, height: 52, borderRadius: 8 }}
+                  />
+                  {isCurrent && <NowPlayingOverlay isPlaying={isPlaying} accent={palette.primary} />}
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: isCurrent ? palette.primary : palette.ink,
+                      fontSize: 13,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {t.title}
+                  </Text>
+                  <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 11 }}>
+                    {t.artist}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+
       {/* Daily Mix Hero Card */}
       {showDailyMix && dailyMixTrack && !selectedMood && (
         <BrutalistBox elevated style={styles.dailyMixCard}>
-          <Image
-            source={{ uri: getHighResThumbnail(dailyMixTrack) }}
-            style={styles.dailyMixCover}
-          />
+          <Image source={{ uri: getHighResThumbnail(dailyMixTrack) }} style={styles.dailyMixCover} />
           <View style={{ flex: 1, marginLeft: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <BrutalistSticker label="DAILY MIX" />
@@ -153,10 +219,10 @@ export const HomeScreen: React.FC = () => {
             </Text>
             <TouchableOpacity
               onPress={() => playTrack(dailyMixTrack, shelves[0].items, 0)}
-              style={[styles.playHeroBtn, { backgroundColor: palette.accent }]}
+              style={[styles.playHeroBtn, { backgroundColor: palette.primary }]}
             >
-              <Sparkles size={15} color={palette.onAccent} />
-              <Text style={{ color: palette.onAccent, fontSize: 13, fontWeight: '800', marginLeft: 6 }}>
+              <Sparkles size={15} color={palette.onPrimary} />
+              <Text style={{ color: palette.onPrimary, fontSize: 13, fontWeight: '800', marginLeft: 6 }}>
                 Play Daily Mix
               </Text>
             </TouchableOpacity>
@@ -171,7 +237,7 @@ export const HomeScreen: React.FC = () => {
             {selectedMood} Mix
           </Text>
           {moodLoading ? (
-            <ActivityIndicator color={palette.accent} style={{ marginVertical: 20 }} />
+            <ActivityIndicator color={palette.primary} style={{ marginVertical: 20 }} />
           ) : (
             moodTracks.map((t, idx) => (
               <TrackRow
@@ -190,7 +256,7 @@ export const HomeScreen: React.FC = () => {
       {/* Home Shelves */}
       {loading ? (
         <View style={{ paddingVertical: 60, alignItems: 'center' }}>
-          <ActivityIndicator size="large" color={palette.accent} />
+          <ActivityIndicator size="large" color={palette.primary} />
           <Text style={{ color: palette.muted, marginTop: 12, fontSize: 13 }}>
             Loading YouTube Music feed...
           </Text>
@@ -212,34 +278,56 @@ export const HomeScreen: React.FC = () => {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ gap: 14 }}
               >
-                {shelf.items.map((track, idx) => (
-                  <TouchableOpacity
-                    key={`${track.id}_${idx}`}
-                    onPress={() => playTrack(track, shelf.items, idx)}
-                    activeOpacity={0.8}
-                    style={[
-                      styles.cardItem,
-                      { backgroundColor: palette.surface, borderColor: palette.border },
-                    ]}
-                  >
-                    <Image
-                      source={{ uri: getHighResThumbnail(track) }}
-                      style={styles.cardThumb}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={{ color: palette.ink, fontSize: 13, fontWeight: '700', marginTop: 8 }}
+                {shelf.items.map((track, idx) => {
+                  const isCurrent = currentTrack?.id === track.id;
+                  return (
+                    <TouchableOpacity
+                      key={`${track.id}_${idx}`}
+                      onPress={() => playTrack(track, shelf.items, idx)}
+                      activeOpacity={0.8}
+                      style={[
+                        styles.cardItem,
+                        {
+                          backgroundColor: isCurrent
+                            ? palette.primaryContainer
+                            : palette.surfaceContainer,
+                        },
+                      ]}
                     >
-                      {track.title}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}
-                    >
-                      {track.artist}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <View style={{ position: 'relative' }}>
+                        <Image
+                          source={{ uri: getHighResThumbnail(track) }}
+                          style={styles.cardThumb}
+                        />
+                        {isCurrent && (
+                          <NowPlayingOverlay isPlaying={isPlaying} accent={palette.primary} />
+                        )}
+                        <View
+                          style={[
+                            styles.hoverPlayFab,
+                            { backgroundColor: palette.primary },
+                          ]}
+                        >
+                          <Play size={14} color={palette.onPrimary} fill={palette.onPrimary} />
+                        </View>
+                      </View>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: isCurrent ? palette.primary : palette.ink,
+                          fontSize: 13,
+                          fontWeight: '700',
+                          marginTop: 10,
+                        }}
+                      >
+                        {track.title}
+                      </Text>
+                      <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
+                        {track.artist}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
             )}
 
@@ -255,22 +343,16 @@ export const HomeScreen: React.FC = () => {
                     key={`${pl.id}_${idx}`}
                     onPress={() => navigateToPlaylist(pl)}
                     activeOpacity={0.8}
-                    style={[
-                      styles.cardItem,
-                      { backgroundColor: palette.surface, borderColor: palette.border },
-                    ]}
+                    style={[styles.cardItem, { backgroundColor: palette.surfaceContainer }]}
                   >
                     <Image source={{ uri: pl.thumbnailUrl }} style={styles.cardThumb} />
                     <Text
                       numberOfLines={1}
-                      style={{ color: palette.ink, fontSize: 13, fontWeight: '700', marginTop: 8 }}
+                      style={{ color: palette.ink, fontSize: 13, fontWeight: '700', marginTop: 10 }}
                     >
                       {pl.title}
                     </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}
-                    >
+                    <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
                       {pl.subtitle || 'Playlist'}
                     </Text>
                   </TouchableOpacity>
@@ -292,7 +374,7 @@ export const HomeScreen: React.FC = () => {
                     activeOpacity={0.8}
                     style={[
                       styles.cardItem,
-                      { backgroundColor: palette.surface, borderColor: palette.border, alignItems: 'center' },
+                      { backgroundColor: palette.surfaceContainer, alignItems: 'center' },
                     ]}
                   >
                     <Image
@@ -301,7 +383,7 @@ export const HomeScreen: React.FC = () => {
                     />
                     <Text
                       numberOfLines={1}
-                      style={{ color: palette.ink, fontSize: 13, fontWeight: '700', marginTop: 8 }}
+                      style={{ color: palette.ink, fontSize: 13, fontWeight: '700', marginTop: 10 }}
                     >
                       {ar.name}
                     </Text>
@@ -321,28 +403,43 @@ export const HomeScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: {
-    padding: 24,
+    padding: 20,
     paddingBottom: 40,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 18,
+    marginBottom: 16,
   },
   refreshBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  moodChip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
     borderWidth: 1,
+  },
+  moodChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  quickGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 22,
+  },
+  quickTile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    overflow: 'hidden',
+    paddingRight: 12,
+    minWidth: 210,
+    flex: 1,
+    maxWidth: 340,
   },
   dailyMixCard: {
     flexDirection: 'row',
@@ -351,17 +448,17 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   dailyMixCover: {
-    width: 110,
-    height: 110,
-    borderRadius: 8,
+    width: 112,
+    height: 112,
+    borderRadius: 12,
   },
   playHeroBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 24,
     marginTop: 12,
   },
   shelfHeader: {
@@ -371,14 +468,23 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   cardItem: {
-    width: 168,
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
+    width: 172,
+    padding: 12,
+    borderRadius: 16,
   },
   cardThumb: {
-    width: 146,
-    height: 146,
-    borderRadius: 8,
+    width: 148,
+    height: 148,
+    borderRadius: 10,
+  },
+  hoverPlayFab: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

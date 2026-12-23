@@ -112,17 +112,20 @@ impl InnerTubeClient {
         favorite_genres: Vec<String>,
     ) -> Vec<HomeShelf> {
         let mut shelves = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
 
-        // Personalized Quick Picks if user has onboarding artists/genres
-        let seed_query = if !favorite_artists.is_empty() {
-            favorite_artists[0].clone()
-        } else if !favorite_genres.is_empty() {
-            favorite_genres[0].clone()
-        } else {
-            "j-rock anime hits".to_string()
-        };
+        let seed_one = favorite_artists
+            .first()
+            .cloned()
+            .or_else(|| favorite_genres.first().cloned())
+            .unwrap_or_else(|| "j-rock anime hits".to_string());
+        let seed_two = favorite_artists
+            .get(1)
+            .cloned()
+            .or_else(|| favorite_genres.get(1).cloned())
+            .unwrap_or_else(|| "indie rock alternative".to_string());
 
-        let (home_res, seed_res) = tokio::join!(
+        let (home_res, seed1_res, seed2_res) = tokio::join!(
             self.post_innertube(
                 "browse",
                 json!({
@@ -130,23 +133,49 @@ impl InnerTubeClient {
                     "browseId": "FEmusic_home"
                 })
             ),
-            self.search(&seed_query, "SONGS")
+            self.search(&seed_one, "SONGS"),
+            self.search(&seed_two, "SONGS")
         );
 
-        if !seed_res.tracks.is_empty() {
+        let dedup_items = |items: Vec<YuriTrack>, seen: &mut std::collections::HashSet<String>| -> Vec<YuriTrack> {
+            items
+                .into_iter()
+                .filter(|t| !t.id.is_empty() && seen.insert(t.id.clone()))
+                .collect()
+        };
+
+        let quick_items = dedup_items(seed1_res.tracks, &mut seen_ids);
+        if !quick_items.is_empty() {
             shelves.push(HomeShelf {
                 title: "Quick picks".to_string(),
-                subtitle: format!("Inspired by {seed_query}"),
+                subtitle: format!("Inspired by {seed_one}"),
                 badge: "FOR YOU".to_string(),
-                items: seed_res.tracks.into_iter().take(12).collect(),
+                items: quick_items.into_iter().take(12).collect(),
+                playlists: vec![],
+                artists: vec![],
+            });
+        }
+
+        let mix_items = dedup_items(seed2_res.tracks, &mut seen_ids);
+        if !mix_items.is_empty() {
+            shelves.push(HomeShelf {
+                title: format!("More like {seed_two}"),
+                subtitle: "Personalized mix".to_string(),
+                badge: "MIX".to_string(),
+                items: mix_items.into_iter().take(12).collect(),
                 playlists: vec![],
                 artists: vec![],
             });
         }
 
         if let Some(json) = home_res {
-            let mut parsed = parse_browse_shelves(&json, "YTM MIX");
-            shelves.append(&mut parsed);
+            let parsed = parse_browse_shelves(&json, "YTM MIX");
+            for mut s in parsed {
+                s.items = dedup_items(s.items, &mut seen_ids);
+                if !s.items.is_empty() || !s.playlists.is_empty() || !s.artists.is_empty() {
+                    shelves.push(s);
+                }
+            }
         }
 
         shelves
@@ -565,7 +594,10 @@ impl InnerTubeClient {
             }
         }
 
-        let json = self.fetch_android_vr_player_json(video_id).await?;
+        let json = match self.fetch_android_vr_player_json(video_id).await {
+            Some(j) if j.get("streamingData").is_some() => j,
+            _ => self.fetch_ios_player_json(video_id).await?,
+        };
         let streaming_data = json.get("streamingData")?;
         let formats = streaming_data.get("formats").and_then(|v| v.as_array());
         let adaptive = streaming_data.get("adaptiveFormats").and_then(|v| v.as_array());
@@ -700,6 +732,43 @@ impl InnerTubeClient {
             .header(
                 "User-Agent",
                 "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; Quest 3)",
+            )
+            .json(&body)
+            .send()
+            .await
+            .ok()?;
+
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json::<Value>().await.ok()
+    }
+
+    async fn fetch_ios_player_json(&self, video_id: &str) -> Option<Value> {
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "IOS",
+                    "clientVersion": "19.45.4",
+                    "deviceMake": "Apple",
+                    "deviceModel": "iPhone16,2",
+                    "osName": "iPhone",
+                    "osVersion": "18.1.0.22B83",
+                    "hl": "en",
+                    "gl": "US"
+                }
+            },
+            "videoId": video_id,
+            "contentCheckOk": true,
+            "racyCheckOk": true
+        });
+
+        let resp = self
+            .http
+            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header(
+                "User-Agent",
+                "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)",
             )
             .json(&body)
             .send()

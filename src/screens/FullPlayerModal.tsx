@@ -77,6 +77,7 @@ export const FullPlayerModal: React.FC = () => {
     sleepTimerMinutes,
     setSleepTimer,
     navigateToArtist,
+    artworkTint,
   } = useYuri();
 
   const [rightTab, setRightTab] = useState<RightTab>('LYRICS');
@@ -108,7 +109,17 @@ export const FullPlayerModal: React.FC = () => {
 
   return (
     <Modal visible={fullPlayerOpen} animationType="slide" transparent={false}>
-      <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <View
+        style={[
+          styles.root,
+          {
+            backgroundColor: palette.background,
+            backgroundImage: artworkTint
+              ? `linear-gradient(160deg, ${artworkTint}33 0%, ${palette.background} 55%)`
+              : undefined,
+          } as unknown as object,
+        ]}
+      >
         {/* Top bar */}
         <View style={[styles.topBar, { borderBottomColor: palette.border }]}>
           <TouchableOpacity onPress={() => setFullPlayerOpen(false)} style={styles.closeBtn}>

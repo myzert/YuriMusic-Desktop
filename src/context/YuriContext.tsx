@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { tauriApi } from '../api/tauriBridge';
-import { buildYuriPalette, YuriPalette } from '../theme/yuriTheme';
+import { buildYuriPalette, extractArtworkColor, YuriPalette } from '../theme/yuriTheme';
 import {
   AudioNormalizerLevel,
   AudioQuality,
@@ -8,6 +8,7 @@ import {
   DiscordStatusResponse,
   DownloadedTrackEntry,
   EQ_BANDS_HZ,
+  getHighResThumbnail,
   LyricLine,
   LyricsDisplayMode,
   LyricsFontScale,
@@ -94,6 +95,9 @@ interface YuriContextValue {
   cycleRepeat: () => void;
   fullPlayerOpen: boolean;
   setFullPlayerOpen: (open: boolean) => void;
+  nowPlayingOpen: boolean;
+  setNowPlayingOpen: (open: boolean) => void;
+  artworkTint: string | null;
   videoRef: React.RefObject<HTMLVideoElement>;
   // Playback actions
   playTrack: (track: YuriTrack, newQueue?: YuriTrack[], index?: number) => Promise<void>;
@@ -167,6 +171,8 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('OFF');
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(true);
+  const [artworkTint, setArtworkTint] = useState<string | null>(null);
 
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
@@ -196,6 +202,20 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     () => buildYuriPalette(store.isMangaLight, store.accentColor),
     [store.isMangaLight, store.accentColor]
   );
+
+  useEffect(() => {
+    if (!currentTrack) {
+      setArtworkTint(null);
+      return;
+    }
+    let cancelled = false;
+    extractArtworkColor(getHighResThumbnail(currentTrack)).then((color) => {
+      if (!cancelled) setArtworkTint(color);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id]);
 
   // Load persisted store on mount
   useEffect(() => {
@@ -810,6 +830,9 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         cycleRepeat,
         fullPlayerOpen,
         setFullPlayerOpen,
+        nowPlayingOpen,
+        setNowPlayingOpen,
+        artworkTint,
         videoRef,
         playTrack,
         togglePlayPause,
