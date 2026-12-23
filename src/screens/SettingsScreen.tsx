@@ -259,7 +259,7 @@ export const SettingsScreen: React.FC = () => {
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TextInput
               value={store.discordConfig.token}
-              onChangeText={(t) =>
+              onChangeText={(t: string) =>
                 updateStore((p) => ({
                   ...p,
                   discordConfig: { ...p.discordConfig, token: t },

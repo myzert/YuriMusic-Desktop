@@ -1,7 +1,3 @@
-declare module 'react-native' {
-  export * from 'react-native-web';
-}
-
 declare module '*.webp' {
   const src: string;
   export default src;
