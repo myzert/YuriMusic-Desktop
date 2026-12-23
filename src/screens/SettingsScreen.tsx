@@ -39,10 +39,10 @@ export const SettingsScreen: React.FC = () => {
   );
 
   const verifyDiscord = async () => {
-    setTokenVerifyMsg('Verifying...');
+    setTokenVerifyMsg('Connecting to Discord IPC...');
     try {
-      const username = await tauriApi.verifyDiscordToken(store.discordConfig.token);
-      setTokenVerifyMsg(`Verified as ${username}`);
+      const username = await tauriApi.verifyDiscordToken(store.discordConfig.applicationId);
+      setTokenVerifyMsg(`Connected via Discord IPC (${username})`);
       refreshDiscordStatus();
     } catch (e) {
       setTokenVerifyMsg(String(e));
@@ -234,12 +234,12 @@ export const SettingsScreen: React.FC = () => {
       </BrutalistBox>
 
       {/* Discord Rich Presence */}
-      <Text style={styles.sectionTitle(palette.accent)}>DISCORD RICH PRESENCE</Text>
+      <Text style={styles.sectionTitle(palette.accent)}>DISCORD RICH PRESENCE (LOCAL IPC)</Text>
       <BrutalistBox style={styles.card}>
         <View style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 1, borderBottomColor: palette.border }}>
-          <ShieldAlert size={18} color={palette.alertRed} />
+          <ShieldAlert size={18} color={palette.accent} />
           <Text style={{ color: palette.muted, fontSize: 12, flex: 1 }}>
-            Gateway v10 user-token presence is used at your own risk. Never share your Discord token.
+            Connects directly to your local Discord Desktop IPC port (discord-ipc-0..9). No user token required.
           </Text>
           <BrutalistSticker label={discordStatus.state.toUpperCase()} />
         </View>
@@ -255,18 +255,19 @@ export const SettingsScreen: React.FC = () => {
         )}
 
         <View style={{ padding: 14, gap: 10 }}>
-          <Text style={{ color: palette.ink, fontSize: 13, fontWeight: '700' }}>Discord Token</Text>
+          <Text style={{ color: palette.ink, fontSize: 13, fontWeight: '700' }}>
+            Application ID (Optional)
+          </Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TextInput
-              value={store.discordConfig.token}
+              value={store.discordConfig.applicationId}
               onChangeText={(t: string) =>
                 updateStore((p) => ({
                   ...p,
-                  discordConfig: { ...p.discordConfig, token: t },
+                  discordConfig: { ...p.discordConfig, applicationId: t },
                 }))
               }
-              secureTextEntry
-              placeholder="Paste Discord token..."
+              placeholder="Default: 1576880641528569907"
               placeholderTextColor={palette.muted}
               style={[styles.input, { color: palette.ink, borderColor: palette.border, flex: 1 }]}
             />
@@ -274,7 +275,7 @@ export const SettingsScreen: React.FC = () => {
               onPress={verifyDiscord}
               style={[styles.smallBtn, { backgroundColor: palette.accent }]}
             >
-              <Text style={{ color: palette.onAccent, fontSize: 12, fontWeight: '800' }}>Verify</Text>
+              <Text style={{ color: palette.onAccent, fontSize: 12, fontWeight: '800' }}>Test IPC</Text>
             </TouchableOpacity>
           </View>
           {tokenVerifyMsg && (

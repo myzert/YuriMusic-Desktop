@@ -144,7 +144,7 @@ async fn verify_discord_token(
     state: State<'_, AppState>,
     token: String,
 ) -> Result<String, String> {
-    state.discord.verify_token(&token).await
+    state.discord.test_ipc_connection(&token).await
 }
 
 #[tauri::command]

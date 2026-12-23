@@ -78,11 +78,25 @@ export const FullPlayerModal: React.FC = () => {
     setSleepTimer,
     navigateToArtist,
     artworkTint,
+    proxyVideoUrl,
   } = useYuri();
 
   const [rightTab, setRightTab] = useState<RightTab>('LYRICS');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
-  const videoContainerRef = useRef<HTMLDivElement>(null);
+  const modalVideoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const mv = modalVideoRef.current;
+    if (!mv || playerMode !== 'VIDEO' || !fullPlayerOpen) return;
+    if (Math.abs(mv.currentTime * 1000 - positionMs) > 900) {
+      mv.currentTime = positionMs / 1000;
+    }
+    if (isPlaying && mv.paused) {
+      mv.play().catch(() => {});
+    } else if (!isPlaying && !mv.paused) {
+      mv.pause();
+    }
+  }, [isPlaying, positionMs, playerMode, fullPlayerOpen]);
 
   // Sync active lyric line index
   const activeLyricIdx = useMemo(() => {
@@ -162,12 +176,11 @@ export const FullPlayerModal: React.FC = () => {
         <View style={styles.body}>
           {/* Left column: Artwork / Video + Controls */}
           <View style={styles.leftCol}>
-            {playerMode === 'VIDEO' && currentStream?.videoUrl ? (
+            {playerMode === 'VIDEO' && proxyVideoUrl ? (
               <div
-                ref={videoContainerRef}
                 style={{
                   width: '100%',
-                  maxWidth: 420,
+                  maxWidth: 460,
                   aspectRatio: '16 / 9',
                   borderRadius: 12,
                   overflow: 'hidden',
@@ -175,7 +188,8 @@ export const FullPlayerModal: React.FC = () => {
                 }}
               >
                 <video
-                  src={currentStream.videoUrl}
+                  ref={modalVideoRef}
+                  src={proxyVideoUrl}
                   autoPlay={isPlaying}
                   muted
                   playsInline

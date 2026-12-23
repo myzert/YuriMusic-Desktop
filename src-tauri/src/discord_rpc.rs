@@ -1,21 +1,20 @@
-use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use futures_util::{SinkExt, StreamExt};
-use reqwest::Client;
 use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, RwLock};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::models::{DiscordRpcConfig, DiscordStatusResponse, YuriTrack};
 
-const GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
-const API_BASE: &str = "https://discord.com/api/v9";
 const FALLBACK_APP_ID: &str = "1576880641528569907";
 const YURI_ICON_URL: &str =
     "https://raw.githubusercontent.com/myzert/YuriMusic/main/app/src/main/res/drawable-nodpi/ic_yuri_launcher.jpg";
 const YURI_RELEASES_URL: &str = "https://github.com/myzert/YuriMusic-Desktop/releases";
+
+const OP_HANDSHAKE: u32 = 0;
+const OP_FRAME: u32 = 1;
+const OP_CLOSE: u32 = 2;
 
 enum RpcCommand {
     UpdatePresence {
@@ -30,25 +29,18 @@ enum RpcCommand {
 }
 
 pub struct DiscordRpcManager {
-    http: Client,
     status: Arc<RwLock<DiscordStatusResponse>>,
     tx: Arc<RwLock<Option<mpsc::UnboundedSender<RpcCommand>>>>,
-    asset_cache: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl DiscordRpcManager {
     pub fn new() -> Self {
         Self {
-            http: Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap_or_else(|_| Client::new()),
             status: Arc::new(RwLock::new(DiscordStatusResponse {
                 state: "disconnected".to_string(),
                 detail: None,
             })),
             tx: Arc::new(RwLock::new(None)),
-            asset_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -56,28 +48,23 @@ impl DiscordRpcManager {
         self.status.read().await.clone()
     }
 
-    pub async fn verify_token(&self, token: &str) -> Result<String, String> {
-        let trimmed = token.trim();
-        if trimmed.is_empty() {
-            return Err("Token is empty".to_string());
-        }
-        let resp = self
-            .http
-            .get(format!("{API_BASE}/users/@me"))
-            .header("Authorization", trimmed)
-            .send()
-            .await
-            .map_err(|e| format!("Network error: {e}"))?;
-
-        if !resp.status().is_success() {
-            return Err(format!("Invalid token (HTTP {})", resp.status()));
-        }
-        let json: Value = resp.json().await.map_err(|e| format!("Parse error: {e}"))?;
-        let username = json
-            .get("username")
+    /// Probes the local Discord IPC socket/pipe without requiring any user token.
+    pub async fn test_ipc_connection(&self, app_id: &str) -> Result<String, String> {
+        let cid = if app_id.trim().is_empty() {
+            FALLBACK_APP_ID
+        } else {
+            app_id.trim()
+        };
+        let mut conn = connect_discord_ipc().await?;
+        send_ipc_frame(&mut conn, OP_HANDSHAKE, &json!({ "v": 1, "client_id": cid })).await?;
+        let (_, resp) = read_ipc_frame(&mut conn).await?;
+        let username = resp
+            .pointer("/data/user/username")
             .and_then(|v| v.as_str())
-            .unwrap_or("Discord User");
-        Ok(username.to_string())
+            .unwrap_or("Discord Desktop")
+            .to_string();
+        let _ = send_ipc_frame(&mut conn, OP_CLOSE, &json!({})).await;
+        Ok(username)
     }
 
     pub async fn update(
@@ -89,7 +76,7 @@ impl DiscordRpcManager {
         duration_ms: u64,
         player_mode: String,
     ) {
-        if !config.enabled || config.token.trim().is_empty() {
+        if !config.enabled {
             self.disconnect().await;
             return;
         }
@@ -99,11 +86,9 @@ impl DiscordRpcManager {
             let (tx, rx) = mpsc::unbounded_channel();
             *guard = Some(tx);
             let status = self.status.clone();
-            let http = self.http.clone();
-            let asset_cache = self.asset_cache.clone();
             let tx_holder = self.tx.clone();
             tokio::spawn(async move {
-                run_gateway_loop(rx, status, http, asset_cache, tx_holder).await;
+                run_ipc_loop(rx, status, tx_holder).await;
             });
         }
 
@@ -131,46 +116,87 @@ impl DiscordRpcManager {
     }
 }
 
-async fn resolve_external_asset(
-    http: &Client,
-    cache: &Arc<RwLock<HashMap<String, String>>>,
-    token: &str,
-    app_id: &str,
-    url: &str,
-) -> Option<String> {
-    if url.is_empty() {
-        return None;
+#[cfg(unix)]
+type IpcStream = tokio::net::UnixStream;
+
+#[cfg(windows)]
+type IpcStream = tokio::net::windows::named_pipe::NamedPipeClient;
+
+#[cfg(unix)]
+async fn connect_discord_ipc() -> Result<IpcStream, String> {
+    let mut dirs = Vec::new();
+    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
+        dirs.push(xdg.clone());
+        dirs.push(format!("{xdg}/app/com.discordapp.Discord"));
+        dirs.push(format!("{xdg}/snap.discord"));
     }
-    {
-        let g = cache.read().await;
-        if let Some(v) = g.get(url) {
-            return Some(v.clone());
+    dirs.push("/tmp".to_string());
+    if let Ok(uid) = std::env::var("UID") {
+        dirs.push(format!("/run/user/{uid}"));
+    } else {
+        dirs.push("/run/user/1000".to_string());
+    }
+
+    for dir in dirs {
+        for i in 0..10 {
+            let path = format!("{dir}/discord-ipc-{i}");
+            if let Ok(stream) = tokio::net::UnixStream::connect(&path).await {
+                return Ok(stream);
+            }
         }
     }
-
-    let resp = http
-        .post(format!("{API_BASE}/applications/{app_id}/external-assets"))
-        .header("Authorization", token)
-        .json(&json!({ "urls": [url] }))
-        .send()
-        .await
-        .ok()?;
-
-    if !resp.status().is_success() {
-        return None;
-    }
-    let arr = resp.json::<Vec<Value>>().await.ok()?;
-    let path = arr.first()?.get("external_asset_path")?.as_str()?;
-    let mp = format!("mp:{path}");
-    cache.write().await.insert(url.to_string(), mp.clone());
-    Some(mp)
+    Err("Discord Desktop IPC socket not found (discord-ipc-0..9). Make sure Discord is running.".to_string())
 }
 
-async fn run_gateway_loop(
+#[cfg(windows)]
+async fn connect_discord_ipc() -> Result<IpcStream, String> {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    for i in 0..10 {
+        let pipe = format!(r"\\.\pipe\discord-ipc-{i}");
+        if let Ok(client) = ClientOptions::new().open(&pipe) {
+            return Ok(client);
+        }
+    }
+    Err("Discord Desktop IPC pipe not found (discord-ipc-0..9). Make sure Discord is running.".to_string())
+}
+
+async fn send_ipc_frame(stream: &mut IpcStream, opcode: u32, payload: &Value) -> Result<(), String> {
+    let body = payload.to_string();
+    let bytes = body.as_bytes();
+    let mut buf = Vec::with_capacity(8 + bytes.len());
+    buf.extend_from_slice(&opcode.to_le_bytes());
+    buf.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    buf.extend_from_slice(bytes);
+    stream
+        .write_all(&buf)
+        .await
+        .map_err(|e| format!("IPC write failed: {e}"))?;
+    stream.flush().await.map_err(|e| format!("IPC flush failed: {e}"))
+}
+
+async fn read_ipc_frame(stream: &mut IpcStream) -> Result<(u32, Value), String> {
+    let mut header = [0u8; 8];
+    stream
+        .read_exact(&mut header)
+        .await
+        .map_err(|e| format!("IPC read header failed: {e}"))?;
+    let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+    if len > 1024 * 1024 {
+        return Err("IPC frame too large".to_string());
+    }
+    let mut body = vec![0u8; len];
+    stream
+        .read_exact(&mut body)
+        .await
+        .map_err(|e| format!("IPC read body failed: {e}"))?;
+    let val = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+    Ok((opcode, val))
+}
+
+async fn run_ipc_loop(
     mut rx: mpsc::UnboundedReceiver<RpcCommand>,
     status: Arc<RwLock<DiscordStatusResponse>>,
-    http: Client,
-    asset_cache: Arc<RwLock<HashMap<String, String>>>,
     tx_holder: Arc<RwLock<Option<mpsc::UnboundedSender<RpcCommand>>>>,
 ) {
     *status.write().await = DiscordStatusResponse {
@@ -178,111 +204,98 @@ async fn run_gateway_loop(
         detail: None,
     };
 
-    let Ok((ws_stream, _)) = connect_async(GATEWAY_URL).await else {
-        *status.write().await = DiscordStatusResponse {
-            state: "error".to_string(),
-            detail: Some("Failed to connect to Discord Gateway".to_string()),
-        };
-        *tx_holder.write().await = None;
-        return;
-    };
+    let mut conn: Option<IpcStream> = None;
+    let mut handshaken_app_id = String::new();
 
-    let (mut write, mut read) = ws_stream.split();
-    let mut identified = false;
-    let mut heartbeat_ms: u64 = 41250;
-    let mut last_seq: Option<u64> = None;
-    let mut last_cmd: Option<RpcCommand> = None;
+    while let Some(cmd) = rx.recv().await {
+        match cmd {
+            RpcCommand::Disconnect => {
+                if let Some(mut s) = conn.take() {
+                    let _ = send_ipc_frame(&mut s, OP_CLOSE, &json!({})).await;
+                }
+                break;
+            }
+            RpcCommand::UpdatePresence {
+                config,
+                track,
+                is_playing,
+                position_ms,
+                duration_ms,
+                player_mode,
+            } => {
+                let app_id = if config.application_id.trim().is_empty() {
+                    FALLBACK_APP_ID.to_string()
+                } else {
+                    config.application_id.trim().to_string()
+                };
 
-    let mut heartbeat_interval = tokio::time::interval(Duration::from_millis(heartbeat_ms));
-    heartbeat_interval.tick().await;
-
-    loop {
-        tokio::select! {
-            Some(cmd) = rx.recv() => {
-                match cmd {
-                    RpcCommand::Disconnect => {
-                        let _ = write.close().await;
-                        break;
-                    }
-                    RpcCommand::UpdatePresence { config, track, is_playing, position_ms, duration_ms, player_mode } => {
-                        if !identified {
-                            let identify = json!({
-                                "op": 2,
-                                "d": {
-                                    "token": config.token.trim(),
-                                    "capabilities": 0,
-                                    "properties": {
-                                        "os": std::env::consts::OS,
-                                        "browser": "Discord Client",
-                                        "device": "desktop"
-                                    },
-                                    "presence": {
-                                        "status": config.online_status,
-                                        "since": 0,
-                                        "activities": [],
-                                        "afk": false
-                                    }
+                if conn.is_none() || handshaken_app_id != app_id {
+                    match connect_discord_ipc().await {
+                        Ok(mut stream) => {
+                            if let Err(e) = send_ipc_frame(
+                                &mut stream,
+                                OP_HANDSHAKE,
+                                &json!({ "v": 1, "client_id": app_id }),
+                            )
+                            .await
+                            {
+                                *status.write().await = DiscordStatusResponse {
+                                    state: "error".to_string(),
+                                    detail: Some(e),
+                                };
+                                continue;
+                            }
+                            match read_ipc_frame(&mut stream).await {
+                                Ok((_, ready)) => {
+                                    let uname = ready
+                                        .pointer("/data/user/username")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("Discord IPC")
+                                        .to_string();
+                                    *status.write().await = DiscordStatusResponse {
+                                        state: "connected".to_string(),
+                                        detail: Some(uname),
+                                    };
+                                    handshaken_app_id = app_id.clone();
+                                    conn = Some(stream);
                                 }
-                            });
-                            if write.send(Message::Text(identify.to_string())).await.is_ok() {
-                                identified = true;
+                                Err(e) => {
+                                    *status.write().await = DiscordStatusResponse {
+                                        state: "error".to_string(),
+                                        detail: Some(e),
+                                    };
+                                    continue;
+                                }
                             }
                         }
-
-                        let presence = build_presence_payload(
-                            &http,
-                            &asset_cache,
-                            &config,
-                            track.as_ref(),
-                            is_playing,
-                            position_ms,
-                            duration_ms,
-                            &player_mode,
-                        ).await;
-
-                        let _ = write.send(Message::Text(presence.to_string())).await;
-                        last_cmd = Some(RpcCommand::UpdatePresence {
-                            config, track, is_playing, position_ms, duration_ms, player_mode
-                        });
-                    }
-                }
-            }
-            _ = heartbeat_interval.tick() => {
-                let hb = json!({ "op": 1, "d": last_seq });
-                if write.send(Message::Text(hb.to_string())).await.is_err() {
-                    break;
-                }
-            }
-            msg = read.next() => {
-                let Some(Ok(msg)) = msg else { break };
-                if let Message::Text(txt) = msg {
-                    if let Ok(val) = serde_json::from_str::<Value>(&txt) {
-                        if let Some(s) = val.get("s").and_then(|v| v.as_u64()) {
-                            last_seq = Some(s);
-                        }
-                        let op = val.get("op").and_then(|v| v.as_u64()).unwrap_or(99);
-                        if op == 10 {
-                            if let Some(hb) = val.pointer("/d/heartbeat_interval").and_then(|v| v.as_u64()) {
-                                heartbeat_ms = hb.max(5000);
-                                heartbeat_interval = tokio::time::interval(Duration::from_millis(heartbeat_ms));
-                                heartbeat_interval.tick().await;
-                            }
-                        } else if op == 0 && val.get("t").and_then(|v| v.as_str()) == Some("READY") {
-                            let uname = val.pointer("/d/user/username").and_then(|v| v.as_str()).unwrap_or("Connected").to_string();
+                        Err(e) => {
                             *status.write().await = DiscordStatusResponse {
-                                state: "connected".to_string(),
-                                detail: Some(uname),
+                                state: "error".to_string(),
+                                detail: Some(e),
                             };
-                            if let Some(RpcCommand::UpdatePresence { config, track, is_playing, position_ms, duration_ms, player_mode }) = last_cmd.take() {
-                                let presence = build_presence_payload(
-                                    &http, &asset_cache, &config, track.as_ref(), is_playing, position_ms, duration_ms, &player_mode
-                                ).await;
-                                let _ = write.send(Message::Text(presence.to_string())).await;
-                            }
+                            continue;
                         }
                     }
-                } else if let Message::Close(_) = msg {
-                    break;
+                }
+
+                if let Some(stream) = conn.as_mut() {
+                    let payload = build_ipc_set_activity(
+                        &config,
+                        track.as_ref(),
+                        is_playing,
+                        position_ms,
+                        duration_ms,
+                        &player_mode,
+                    );
+                    if send_ipc_frame(stream, OP_FRAME, &payload).await.is_err() {
+                        conn = None;
+                        *status.write().await = DiscordStatusResponse {
+                            state: "disconnected".to_string(),
+                            detail: Some("IPC connection lost".to_string()),
+                        };
+                    } else {
+                        let _ = read_ipc_frame(stream).await;
+                    }
                 }
             }
         }
@@ -291,9 +304,7 @@ async fn run_gateway_loop(
     *tx_holder.write().await = None;
 }
 
-async fn build_presence_payload(
-    http: &Client,
-    asset_cache: &Arc<RwLock<HashMap<String, String>>>,
+fn build_ipc_set_activity(
     config: &DiscordRpcConfig,
     track: Option<&YuriTrack>,
     is_playing: bool,
@@ -301,78 +312,63 @@ async fn build_presence_payload(
     duration_ms: u64,
     player_mode: &str,
 ) -> Value {
-    let mut activities = Vec::new();
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let nonce = format!("yuri_{now_ms}");
+    let pid = std::process::id();
+
     let should_show = track.is_some() && (is_playing || !config.hide_when_paused);
+    if !should_show {
+        return json!({
+            "cmd": "SET_ACTIVITY",
+            "args": { "pid": pid },
+            "nonce": nonce
+        });
+    }
 
-    if should_show {
-        if let Some(t) = track {
-            let app_id = if config.application_id.trim().is_empty() {
-                FALLBACK_APP_ID
-            } else {
-                config.application_id.trim()
-            };
+    let t = track.unwrap();
+    let mut activity = json!({
+        "type": 2,
+        "details": t.title,
+        "state": format!("by {}", t.artist),
+    });
 
-            let mut activity = json!({
-                "name": if config.app_name.trim().is_empty() { "YuriMusic" } else { config.app_name.trim() },
-                "type": 2,
-                "application_id": app_id,
-                "details": t.title,
-                "state": format!("by {}", t.artist),
-            });
+    if config.show_timestamps && is_playing && duration_ms > 0 {
+        let start = now_ms.saturating_sub(position_ms) / 1000;
+        let end = (now_ms.saturating_sub(position_ms) + duration_ms) / 1000;
+        activity["timestamps"] = json!({ "start": start, "end": end });
+    }
 
-            if config.show_timestamps && is_playing && duration_ms > 0 {
-                let now_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
-                let start = now_ms.saturating_sub(position_ms);
-                let end = start + duration_ms;
-                activity["timestamps"] = json!({ "start": start, "end": end });
-            }
+    if config.show_cover_and_icon {
+        let mode_str = if player_mode == "VIDEO" { "Video Mode" } else { "Audio Mode" };
+        let large_text = if t.album.is_empty() {
+            mode_str.to_string()
+        } else {
+            format!("{} • {mode_str}", t.album)
+        };
+        activity["assets"] = json!({
+            "large_image": t.high_res_thumbnail(),
+            "large_text": large_text,
+            "small_image": YURI_ICON_URL,
+            "small_text": "YuriMusic Desktop"
+        });
+    }
 
-            if config.show_cover_and_icon {
-                let thumb_url = t.high_res_thumbnail();
-                let large = resolve_external_asset(http, asset_cache, config.token.trim(), app_id, &thumb_url).await;
-                let small = resolve_external_asset(http, asset_cache, config.token.trim(), app_id, YURI_ICON_URL).await;
-                let mut assets = serde_json::Map::new();
-                if let Some(l) = large {
-                    assets.insert("large_image".to_string(), Value::String(l));
-                    if config.show_album_and_mode {
-                        let mode_str = if player_mode == "VIDEO" { "Video Mode" } else { "Audio Mode" };
-                        let text = if t.album.is_empty() { mode_str.to_string() } else { format!("{} • {mode_str}", t.album) };
-                        assets.insert("large_text".to_string(), Value::String(text));
-                    }
-                }
-                if let Some(s) = small {
-                    assets.insert("small_image".to_string(), Value::String(s));
-                    assets.insert("small_text".to_string(), Value::String("YuriMusic Desktop".to_string()));
-                }
-                if !assets.is_empty() {
-                    activity["assets"] = Value::Object(assets);
-                }
-            }
-
-            if config.show_get_yuri_button {
-                activity["buttons"] = json!(["Listen on YuriMusic", "Get YuriMusic"]);
-                activity["metadata"] = json!({
-                    "button_urls": [
-                        format!("https://music.youtube.com/watch?v={}", t.id),
-                        YURI_RELEASES_URL
-                    ]
-                });
-            }
-
-            activities.push(activity);
-        }
+    if config.show_get_yuri_button {
+        activity["buttons"] = json!([
+            { "label": "Listen on YuriMusic", "url": format!("https://music.youtube.com/watch?v={}", t.id) },
+            { "label": "Get YuriMusic", "url": YURI_RELEASES_URL }
+        ]);
     }
 
     json!({
-        "op": 3,
-        "d": {
-            "since": 0,
-            "activities": activities,
-            "status": config.online_status,
-            "afk": false
-        }
+        "cmd": "SET_ACTIVITY",
+        "args": {
+            "pid": pid,
+            "activity": activity
+        },
+        "nonce": nonce
     })
 }

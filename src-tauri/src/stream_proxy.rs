@@ -6,7 +6,7 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::innertube::InnerTubeClient;
 
 const VR_USER_AGENT: &str =
-    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; Quest 3)";
+    "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
 
 pub async fn start_stream_proxy(ytm: Arc<InnerTubeClient>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -152,6 +152,11 @@ async fn handle_connection(mut socket: TcpStream, ytm: Arc<InnerTubeClient>) -> 
     head.push_str("Connection: close\r\n\r\n");
 
     if writer.write_all(head.as_bytes()).await.is_err() {
+        return Ok(());
+    }
+
+    if method == "HEAD" {
+        let _ = writer.flush().await;
         return Ok(());
     }
 

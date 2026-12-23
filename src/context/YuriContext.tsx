@@ -98,6 +98,7 @@ interface YuriContextValue {
   nowPlayingOpen: boolean;
   setNowPlayingOpen: (open: boolean) => void;
   artworkTint: string | null;
+  proxyVideoUrl: string | null;
   videoRef: React.RefObject<HTMLVideoElement>;
   // Playback actions
   playTrack: (track: YuriTrack, newQueue?: YuriTrack[], index?: number) => Promise<void>;
@@ -259,34 +260,39 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const ensureAudioGraph = useCallback(() => {
     const el = videoRef.current;
     if (!el) return;
-    if (!audioCtxRef.current) {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new Ctx();
-      const source = ctx.createMediaElementSource(el);
-      const filters = EQ_BANDS_HZ.map((freq, idx) => {
-        const f = ctx.createBiquadFilter();
-        f.type = idx === 0 ? 'lowshelf' : idx === EQ_BANDS_HZ.length - 1 ? 'highshelf' : 'peaking';
-        f.frequency.value = freq;
-        f.Q.value = 1.0;
-        f.gain.value = 0;
-        return f;
-      });
-      const gain = ctx.createGain();
-      let prev: AudioNode = source;
-      for (const f of filters) {
-        prev.connect(f);
-        prev = f;
-      }
-      prev.connect(gain);
-      gain.connect(ctx.destination);
+    try {
+      if (!audioCtxRef.current) {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const source = ctx.createMediaElementSource(el);
+        const filters = EQ_BANDS_HZ.map((freq, idx) => {
+          const f = ctx.createBiquadFilter();
+          f.type = idx === 0 ? 'lowshelf' : idx === EQ_BANDS_HZ.length - 1 ? 'highshelf' : 'peaking';
+          f.frequency.value = freq;
+          f.Q.value = 1.0;
+          f.gain.value = 0;
+          return f;
+        });
+        const gain = ctx.createGain();
+        let prev: AudioNode = source;
+        for (const f of filters) {
+          prev.connect(f);
+          prev = f;
+        }
+        prev.connect(gain);
+        gain.connect(ctx.destination);
 
-      audioCtxRef.current = ctx;
-      sourceNodeRef.current = source;
-      eqNodesRef.current = filters;
-      gainNodeRef.current = gain;
-    }
-    if (audioCtxRef.current.state === 'suspended') {
-      audioCtxRef.current.resume().catch(() => {});
+        audioCtxRef.current = ctx;
+        sourceNodeRef.current = source;
+        eqNodesRef.current = filters;
+        gainNodeRef.current = gain;
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // Fallback to native HTML5 audio output if Web Audio API is restricted
     }
   }, []);
 
@@ -461,9 +467,10 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (mediaUrl && videoRef.current) {
           ensureAudioGraph();
           videoRef.current.src = mediaUrl;
+          videoRef.current.load();
           videoRef.current.playbackRate = store.playbackSpeed || 1.0;
-          await videoRef.current.play();
-          setIsPlaying(true);
+          await videoRef.current.play().catch(() => {});
+          setIsPlaying(!videoRef.current.paused);
         }
 
         // Fetch Up Next & Lyrics in background
@@ -819,6 +826,14 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [store.downloadedTracks, updateStore]
   );
 
+  const proxyVideoUrl = useMemo(() => {
+    if (!currentTrack) return null;
+    if (proxyPort > 0) {
+      return `http://127.0.0.1:${proxyPort}/stream?id=${encodeURIComponent(currentTrack.id)}&mode=video&aq=${store.audioQuality}&vq=${store.videoQuality}`;
+    }
+    return currentStream?.videoUrl || null;
+  }, [currentTrack?.id, proxyPort, store.audioQuality, store.videoQuality, currentStream?.videoUrl]);
+
   // Sync openPlaylist with store updates
   const syncedOpenPlaylist = useMemo(() => {
     if (!openPlaylist) return null;
@@ -860,6 +875,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         nowPlayingOpen,
         setNowPlayingOpen,
         artworkTint,
+        proxyVideoUrl,
         videoRef,
         playTrack,
         togglePlayPause,
