@@ -2,27 +2,22 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { tauriApi } from '../api/tauriBridge';
 import { buildYuriPalette, extractArtworkColor, YuriPalette } from '../theme/yuriTheme';
 import {
-  AudioNormalizerLevel,
-  AudioQuality,
-  DiscordRpcConfig,
-  DiscordStatusResponse,
-  DownloadedTrackEntry,
   EQ_BANDS_HZ,
   getHighResThumbnail,
   LyricLine,
   LyricsDisplayMode,
-  LyricsFontScale,
   PersistedStore,
   PlayerMode,
   RepeatMode,
   SearchHistoryEntry,
   StreamResult,
   SubtitleCue,
-  VideoQuality,
   YuriArtist,
   YuriPlaylist,
   YuriTrack,
 } from '../types/models';
+
+export type AppTab = 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS' | 'LYRICS';
 
 const DEFAULT_STORE: PersistedStore = {
   isMangaLight: false,
@@ -68,14 +63,16 @@ interface YuriContextValue {
   storeLoaded: boolean;
   palette: YuriPalette;
   // Navigation
-  activeTab: 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS';
-  setActiveTab: (tab: 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS') => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
   openPlaylist: YuriPlaylist | null;
   setOpenPlaylist: (pl: YuriPlaylist | null) => void;
   openArtist: YuriArtist | null;
   setOpenArtist: (ar: YuriArtist | null) => void;
   navigateToArtist: (name: string, browseId?: string | null) => Promise<void>;
   navigateToPlaylist: (pl: YuriPlaylist) => Promise<void>;
+  globalSearchQuery: string;
+  setGlobalSearchQuery: (q: string) => void;
   // Player state
   queue: YuriTrack[];
   currentIndex: number;
@@ -83,6 +80,7 @@ interface YuriContextValue {
   currentStream: StreamResult | null;
   isPlaying: boolean;
   isBuffering: boolean;
+  useEmbedFallback: boolean;
   positionMs: number;
   durationMs: number;
   volume: number;
@@ -98,10 +96,8 @@ interface YuriContextValue {
   nowPlayingOpen: boolean;
   setNowPlayingOpen: (open: boolean) => void;
   artworkTint: string | null;
-  proxyVideoUrl: string | null;
-  videoRef: React.RefObject<HTMLVideoElement>;
   // Playback actions
-  playTrack: (track: YuriTrack, newQueue?: YuriTrack[], index?: number) => Promise<void>;
+  playTrack: (track: YuriTrack, newQueue?: YuriTrack[], index?: number, forceVideo?: boolean) => Promise<void>;
   togglePlayPause: () => void;
   seekTo: (ms: number) => void;
   skipNext: () => void;
@@ -146,7 +142,7 @@ interface YuriContextValue {
   removeOfflineDownload: (trackId: string) => Promise<void>;
   downloadingIds: Record<string, boolean>;
   // Discord RPC
-  discordStatus: DiscordStatusResponse;
+  discordStatus: { state: 'disconnected' | 'connecting' | 'connected' | 'error'; detail?: string | null };
   refreshDiscordStatus: () => Promise<void>;
 }
 
@@ -156,15 +152,18 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [store, setStore] = useState<PersistedStore>(DEFAULT_STORE);
   const [storeLoaded, setStoreLoaded] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS'>('HOME');
+  const [activeTab, setActiveTab] = useState<AppTab>('HOME');
   const [openPlaylist, setOpenPlaylist] = useState<YuriPlaylist | null>(null);
   const [openArtist, setOpenArtist] = useState<YuriArtist | null>(null);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
 
   const [queue, setQueue] = useState<YuriTrack[]>([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [currentStream, setCurrentStream] = useState<StreamResult | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [useEmbedFallback, setUseEmbedFallback] = useState(false);
+  const [embedUrl, setEmbedUrl] = useState<string>('');
   const [positionMs, setPositionMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [volume, setVolumeState] = useState(0.85);
@@ -189,15 +188,28 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [videoSubtitles, setVideoSubtitles] = useState<SubtitleCue[]>([]);
   const [selectedSubtitleIdx, setSelectedSubtitleIdx] = useState(-1);
   const [downloadingIds, setDownloadingIds] = useState<Record<string, boolean>>({});
-  const [discordStatus, setDiscordStatus] = useState<DiscordStatusResponse>({ state: 'disconnected' });
+  const [discordStatus, setDiscordStatus] = useState<{
+    state: 'disconnected' | 'connecting' | 'connected' | 'error';
+    detail?: string | null;
+  }>({ state: 'disconnected' });
   const [proxyPort, setProxyPort] = useState<number>(0);
 
+  const [videoSlotRect, setVideoSlotRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+    zIndex: number;
+  } | null>(null);
+
   const videoRef = useRef<HTMLVideoElement>(null);
+  const embedRef = useRef<HTMLIFrameElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const eqNodesRef = useRef<BiquadFilterNode[]>([]);
   const gainNodeRef = useRef<GainNode | null>(null);
   const sleepTimerRef = useRef<number | null>(null);
+  const skipNextRef = useRef<() => void>(() => {});
 
   const currentTrack = currentIndex >= 0 && currentIndex < queue.length ? queue[currentIndex] : null;
   const palette = useMemo(
@@ -205,6 +217,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [store.isMangaLight, store.accentColor]
   );
 
+  // Extract artwork tint color whenever track changes
   useEffect(() => {
     if (!currentTrack) {
       setArtworkTint(null);
@@ -218,6 +231,107 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cancelled = true;
     };
   }, [currentTrack?.id]);
+
+  // Track active video slot (#yuri-video-slot-full or #yuri-video-slot-panel) when in VIDEO mode
+  useEffect(() => {
+    if (playerMode !== 'VIDEO' || !currentTrack) {
+      setVideoSlotRect(null);
+      return;
+    }
+    let rafId = 0;
+    const syncSlot = () => {
+      const fullEl = document.getElementById('yuri-video-slot-full');
+      const panelEl = document.getElementById('yuri-video-slot-panel');
+      const target = fullPlayerOpen ? fullEl : panelEl;
+      if (target) {
+        const r = target.getBoundingClientRect();
+        if (r.width > 10 && r.height > 10) {
+          setVideoSlotRect((prev) => {
+            const zIndex = fullPlayerOpen ? 100000 : 40;
+            if (
+              prev &&
+              Math.abs(prev.top - r.top) < 1 &&
+              Math.abs(prev.left - r.left) < 1 &&
+              Math.abs(prev.width - r.width) < 1 &&
+              Math.abs(prev.height - r.height) < 1 &&
+              prev.zIndex === zIndex
+            ) {
+              return prev;
+            }
+            return { top: r.top, left: r.left, width: r.width, height: r.height, zIndex };
+          });
+        } else {
+          setVideoSlotRect(null);
+        }
+      } else {
+        setVideoSlotRect(null);
+      }
+      rafId = requestAnimationFrame(syncSlot);
+    };
+    rafId = requestAnimationFrame(syncSlot);
+    return () => cancelAnimationFrame(rafId);
+  }, [playerMode, fullPlayerOpen, nowPlayingOpen, currentTrack?.id]);
+
+  // Helper to send commands to YouTube Embed IFrame
+  const postToEmbed = useCallback((func: string, args: unknown[] = []) => {
+    const win = embedRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+  }, []);
+
+  // Listen to YouTube Embed IFrame events (infoDelivery -> currentTime, duration, playerState)
+  useEffect(() => {
+    if (!useEmbedFallback) return;
+    const onMessage = (e: MessageEvent) => {
+      if (typeof e.data !== 'string' || !e.data.startsWith('{')) return;
+      try {
+        const data = JSON.parse(e.data);
+        if (data.event === 'onReady') {
+          postToEmbed('setVolume', [Math.round(volume * 100)]);
+          postToEmbed('setPlaybackRate', [store.playbackSpeed || 1.0]);
+          postToEmbed('playVideo');
+        } else if (data.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.currentTime === 'number') {
+            const ms = Math.floor(data.info.currentTime * 1000);
+            setPositionMs(ms);
+            if (loopA !== null && loopB !== null && loopB > loopA && ms >= loopB) {
+              postToEmbed('seekTo', [loopA / 1000, true]);
+            }
+          }
+          if (typeof data.info.duration === 'number' && data.info.duration > 0) {
+            setDurationMs(Math.floor(data.info.duration * 1000));
+          }
+          if (typeof data.info.playerState === 'number') {
+            if (data.info.playerState === 1) {
+              setIsPlaying(true);
+              setIsBuffering(false);
+            } else if (data.info.playerState === 2) {
+              setIsPlaying(false);
+            } else if (data.info.playerState === 0) {
+              setIsPlaying(false);
+              skipNextRef.current();
+            } else if (data.info.playerState === 3) {
+              setIsBuffering(true);
+            }
+          }
+        }
+      } catch {}
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [useEmbedFallback, volume, store.playbackSpeed, loopA, loopB, postToEmbed]);
+
+  // Poll embed listening state so YouTube sends infoDelivery
+  useEffect(() => {
+    if (!useEmbedFallback || !embedUrl) return;
+    const id = window.setInterval(() => {
+      const win = embedRef.current?.contentWindow;
+      if (win) {
+        win.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
+      }
+    }, 800);
+    return () => window.clearInterval(id);
+  }, [useEmbedFallback, embedUrl]);
 
   // Load persisted store and local stream proxy port on mount
   useEffect(() => {
@@ -241,7 +355,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .getStreamProxyPort()
         .then((p) => {
           if (p > 0) setProxyPort(p);
-          else if (attempts++ < 10) window.setTimeout(pollPort, 200);
+          else if (attempts++ < 15) window.setTimeout(pollPort, 200);
         })
         .catch(() => {});
     };
@@ -262,7 +376,9 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!el) return;
     try {
       if (!audioCtxRef.current) {
-        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!Ctx) return;
         const ctx = new Ctx();
         const source = ctx.createMediaElementSource(el);
@@ -296,7 +412,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Apply EQ, Normalizer, Volume, and Playback Speed whenever settings change
+  // Apply EQ, Normalizer, Volume, and Playback Speed
   useEffect(() => {
     eqNodesRef.current.forEach((node, idx) => {
       node.gain.value = store.eqEnabled ? store.eqGainsDb[idx] ?? 0 : 0;
@@ -315,17 +431,34 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (videoRef.current) {
       videoRef.current.playbackRate = store.playbackSpeed || 1.0;
     }
-  }, [store.eqEnabled, store.eqGainsDb, store.normalizerLevel, store.playbackSpeed, volume]);
-
-  const setVolume = useCallback((v: number) => {
-    const clamped = Math.max(0, Math.min(1, v));
-    setVolumeState(clamped);
-    if (videoRef.current && !gainNodeRef.current) {
-      videoRef.current.volume = clamped;
+    if (useEmbedFallback) {
+      postToEmbed('setPlaybackRate', [store.playbackSpeed || 1.0]);
     }
-  }, []);
+  }, [
+    store.eqEnabled,
+    store.eqGainsDb,
+    store.normalizerLevel,
+    store.playbackSpeed,
+    volume,
+    useEmbedFallback,
+    postToEmbed,
+  ]);
 
-  // Discord RPC sync
+  const setVolume = useCallback(
+    (v: number) => {
+      const clamped = Math.max(0, Math.min(1, v));
+      setVolumeState(clamped);
+      if (videoRef.current && !gainNodeRef.current) {
+        videoRef.current.volume = clamped;
+      }
+      if (useEmbedFallback) {
+        postToEmbed('setVolume', [Math.round(clamped * 100)]);
+      }
+    },
+    [useEmbedFallback, postToEmbed]
+  );
+
+  // Discord IPC RPC sync
   const refreshDiscordStatus = useCallback(async () => {
     try {
       const st = await tauriApi.getDiscordStatus();
@@ -378,7 +511,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Translate/Romanize lyrics when mode or target language changes
+  // Translate/Romanize lyrics
   useEffect(() => {
     if (lyricsMode === 'ORIGINAL') {
       setTranslatedLines(null);
@@ -404,9 +537,31 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [lyricsMode, lyricsTargetLang, syncedLyrics, plainLyrics]);
 
+  const activateEmbedFallback = useCallback((track: YuriTrack) => {
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.removeAttribute('src');
+      videoRef.current.load();
+    }
+    setUseEmbedFallback(true);
+    setEmbedUrl(
+      `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+        track.id
+      )}?autoplay=1&enablejsapi=1&playsinline=1&rel=0&modestbranding=1`
+    );
+    setDurationMs((track.durationSeconds || 0) * 1000);
+    setIsPlaying(true);
+    setIsBuffering(false);
+  }, []);
+
   const playTrack = useCallback(
-    async (track: YuriTrack, newQueue?: YuriTrack[], index?: number) => {
+    async (track: YuriTrack, newQueue?: YuriTrack[], index?: number, forceVideo?: boolean) => {
+      const targetMode = forceVideo ? 'VIDEO' : playerMode;
+      if (forceVideo) setPlayerMode('VIDEO');
+
       setIsBuffering(true);
+      setPositionMs(0);
+      setDurationMs((track.durationSeconds || 0) * 1000);
       setLoopA(null);
       setLoopB(null);
       setVideoSubtitles([]);
@@ -435,14 +590,29 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }));
       }
 
+      // Fetch Up Next & Lyrics in background immediately
+      tauriApi
+        .getUpNext(track.id, track.playlistId)
+        .then((upNext) => {
+          loadLyricsForTrack(track, upNext.lyricsBrowseId);
+          if (!newQueue && upNext.tracks.length > 0 && store.autoplayEnabled) {
+            setQueue((prev) => {
+              const existingIds = new Set(prev.map((t) => t.id));
+              const additions = upNext.tracks.filter((t) => !existingIds.has(t.id));
+              return [...prev, ...additions];
+            });
+          }
+        })
+        .catch(() => loadLyricsForTrack(track, null));
+
       try {
-        // Check offline download first
         const offline = store.downloadedTracks.find((d) => d.track.id === track.id);
         let mediaUrl: string | null = null;
-        let stream: StreamResult | null = null;
 
-        if (offline && playerMode === 'AUDIO') {
+        if (offline && targetMode === 'AUDIO') {
           mediaUrl = tauriApi.toAssetUrl(offline.filePath);
+          setUseEmbedFallback(false);
+          setEmbedUrl('');
         } else {
           let activePort = proxyPort;
           if (!activePort) {
@@ -450,15 +620,25 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (activePort > 0) setProxyPort(activePort);
           }
 
-          stream = await tauriApi.resolveStreams(track.id, store.audioQuality, store.videoQuality);
+          const stream = await tauriApi.resolveStreams(track.id, store.audioQuality, store.videoQuality);
           setCurrentStream(stream);
 
+          const hasStream = Boolean(stream?.audioUrl || stream?.videoUrl);
+          if (!hasStream) {
+            // Bot-checked / LOGIN_REQUIRED fallback to YouTube IFrame Embed Player
+            activateEmbedFallback(track);
+            return;
+          }
+
+          setUseEmbedFallback(false);
+          setEmbedUrl('');
+
           if (activePort > 0) {
-            const modeStr = playerMode === 'VIDEO' ? 'video' : 'audio';
+            const modeStr = targetMode === 'VIDEO' ? 'video' : 'audio';
             mediaUrl = `http://127.0.0.1:${activePort}/stream?id=${encodeURIComponent(track.id)}&mode=${modeStr}&aq=${store.audioQuality}&vq=${store.videoQuality}`;
           } else {
             mediaUrl =
-              playerMode === 'VIDEO'
+              targetMode === 'VIDEO'
                 ? stream?.videoUrl || stream?.audioUrl || null
                 : stream?.audioUrl || stream?.videoUrl || null;
           }
@@ -469,34 +649,23 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
           videoRef.current.src = mediaUrl;
           videoRef.current.load();
           videoRef.current.playbackRate = store.playbackSpeed || 1.0;
-          await videoRef.current.play().catch(() => {});
-          setIsPlaying(!videoRef.current.paused);
+          await videoRef.current.play();
+          setIsPlaying(true);
+        } else {
+          activateEmbedFallback(track);
         }
-
-        // Fetch Up Next & Lyrics in background
-        tauriApi
-          .getUpNext(track.id, track.playlistId)
-          .then((upNext) => {
-            loadLyricsForTrack(track, upNext.lyricsBrowseId);
-            if (!newQueue && upNext.tracks.length > 0 && store.autoplayEnabled) {
-              setQueue((prev) => {
-                const existingIds = new Set(prev.map((t) => t.id));
-                const additions = upNext.tracks.filter((t) => !existingIds.has(t.id));
-                return [...prev, ...additions];
-              });
-            }
-          })
-          .catch(() => loadLyricsForTrack(track, null));
       } catch {
-        setIsPlaying(false);
+        activateEmbedFallback(track);
       } finally {
         setIsBuffering(false);
       }
     },
     [
+      activateEmbedFallback,
       ensureAudioGraph,
       loadLyricsForTrack,
       playerMode,
+      proxyPort,
       store.audioQuality,
       store.autoplayEnabled,
       store.downloadedTracks,
@@ -509,10 +678,12 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Switch between AUDIO and VIDEO mode seamlessly
   useEffect(() => {
-    if (!currentTrack || !videoRef.current) return;
+    if (!currentTrack || !videoRef.current || useEmbedFallback) return;
     const url =
       proxyPort > 0
-        ? `http://127.0.0.1:${proxyPort}/stream?id=${encodeURIComponent(currentTrack.id)}&mode=${playerMode === 'VIDEO' ? 'video' : 'audio'}&aq=${store.audioQuality}&vq=${store.videoQuality}`
+        ? `http://127.0.0.1:${proxyPort}/stream?id=${encodeURIComponent(currentTrack.id)}&mode=${
+            playerMode === 'VIDEO' ? 'video' : 'audio'
+          }&aq=${store.audioQuality}&vq=${store.videoQuality}`
         : playerMode === 'VIDEO'
         ? currentStream?.videoUrl || currentStream?.audioUrl
         : currentStream?.audioUrl || currentStream?.videoUrl;
@@ -520,15 +691,27 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const pos = videoRef.current.currentTime;
     const wasPlaying = !videoRef.current.paused;
     videoRef.current.src = url;
+    videoRef.current.load();
     videoRef.current.currentTime = pos;
     if (wasPlaying) {
       videoRef.current.play().catch(() => {});
     }
-  }, [playerMode, currentStream, currentTrack?.id, proxyPort, store.audioQuality, store.videoQuality]);
+  }, [playerMode, currentStream, currentTrack?.id, proxyPort, store.audioQuality, store.videoQuality, useEmbedFallback]);
 
   const togglePlayPause = useCallback(() => {
+    if (!currentTrack) return;
+    if (useEmbedFallback) {
+      if (isPlaying) {
+        postToEmbed('pauseVideo');
+        setIsPlaying(false);
+      } else {
+        postToEmbed('playVideo');
+        setIsPlaying(true);
+      }
+      return;
+    }
     const el = videoRef.current;
-    if (!el || !currentTrack) return;
+    if (!el) return;
     ensureAudioGraph();
     if (el.paused) {
       el.play().catch(() => {});
@@ -537,19 +720,27 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
       el.pause();
       setIsPlaying(false);
     }
-  }, [currentTrack, ensureAudioGraph]);
+  }, [currentTrack, ensureAudioGraph, isPlaying, postToEmbed, useEmbedFallback]);
 
-  const seekTo = useCallback((ms: number) => {
-    if (!videoRef.current) return;
-    videoRef.current.currentTime = Math.max(0, ms / 1000);
-    setPositionMs(ms);
-  }, []);
+  const seekTo = useCallback(
+    (ms: number) => {
+      setPositionMs(ms);
+      if (useEmbedFallback) {
+        postToEmbed('seekTo', [Math.max(0, ms / 1000), true]);
+        return;
+      }
+      if (!videoRef.current) return;
+      videoRef.current.currentTime = Math.max(0, ms / 1000);
+    },
+    [postToEmbed, useEmbedFallback]
+  );
 
   const skipNext = useCallback(() => {
     if (queue.length === 0) return;
     if (repeatMode === 'ONE' && currentTrack) {
       seekTo(0);
-      videoRef.current?.play().catch(() => {});
+      if (!useEmbedFallback) videoRef.current?.play().catch(() => {});
+      else postToEmbed('playVideo');
       return;
     }
     let nextIdx = currentIndex + 1;
@@ -560,7 +751,9 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
       else return;
     }
     playTrack(queue[nextIdx], queue, nextIdx);
-  }, [currentIndex, currentTrack, playTrack, queue, repeatMode, seekTo, shuffle]);
+  }, [currentIndex, currentTrack, playTrack, postToEmbed, queue, repeatMode, seekTo, shuffle, useEmbedFallback]);
+
+  skipNextRef.current = skipNext;
 
   const skipPrev = useCallback(() => {
     if (positionMs > 4000) {
@@ -568,7 +761,8 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
     if (queue.length === 0) return;
-    const prevIdx = currentIndex - 1 < 0 ? (repeatMode === 'ALL' ? queue.length - 1 : 0) : currentIndex - 1;
+    const prevIdx =
+      currentIndex - 1 < 0 ? (repeatMode === 'ALL' ? queue.length - 1 : 0) : currentIndex - 1;
     playTrack(queue[prevIdx], queue, prevIdx);
   }, [currentIndex, playTrack, positionMs, queue, repeatMode, seekTo]);
 
@@ -582,22 +776,27 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
-  const setSleepTimer = useCallback((minutes: number | null) => {
-    if (sleepTimerRef.current) {
-      window.clearTimeout(sleepTimerRef.current);
-      sleepTimerRef.current = null;
-    }
-    setSleepTimerMinutes(minutes);
-    if (minutes && minutes > 0) {
-      sleepTimerRef.current = window.setTimeout(() => {
-        if (videoRef.current && !videoRef.current.paused) {
-          videoRef.current.pause();
+  const setSleepTimer = useCallback(
+    (minutes: number | null) => {
+      if (sleepTimerRef.current) {
+        window.clearTimeout(sleepTimerRef.current);
+        sleepTimerRef.current = null;
+      }
+      setSleepTimerMinutes(minutes);
+      if (minutes && minutes > 0) {
+        sleepTimerRef.current = window.setTimeout(() => {
+          if (useEmbedFallback) {
+            postToEmbed('pauseVideo');
+          } else if (videoRef.current && !videoRef.current.paused) {
+            videoRef.current.pause();
+          }
           setIsPlaying(false);
-        }
-        setSleepTimerMinutes(null);
-      }, minutes * 60_000);
-    }
-  }, []);
+          setSleepTimerMinutes(null);
+        }, minutes * 60_000);
+      }
+    },
+    [postToEmbed, useEmbedFallback]
+  );
 
   const selectSubtitleTrack = useCallback(
     async (idx: number) => {
@@ -612,7 +811,6 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [currentStream]
   );
 
-  // Navigation helpers
   const navigateToArtist = useCallback(async (name: string, browseId?: string | null) => {
     setOpenPlaylist(null);
     const artist = await tauriApi.getArtistProfile(name, browseId);
@@ -629,7 +827,6 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Library mutators
   const isLiked = useCallback(
     (trackId: string) => store.likedTracks.some((t) => t.id === trackId),
     [store.likedTracks]
@@ -740,7 +937,9 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     (playlistId: string) => {
       updateStore((prev) => ({
         ...prev,
-        playlists: prev.playlists.map((p) => (p.id === playlistId ? { ...p, isPinned: !p.isPinned } : p)),
+        playlists: prev.playlists.map((p) =>
+          p.id === playlistId ? { ...p, isPinned: !p.isPinned } : p
+        ),
       }));
     },
     [updateStore]
@@ -826,19 +1025,57 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [store.downloadedTracks, updateStore]
   );
 
-  const proxyVideoUrl = useMemo(() => {
-    if (!currentTrack) return null;
-    if (proxyPort > 0) {
-      return `http://127.0.0.1:${proxyPort}/stream?id=${encodeURIComponent(currentTrack.id)}&mode=video&aq=${store.audioQuality}&vq=${store.videoQuality}`;
-    }
-    return currentStream?.videoUrl || null;
-  }, [currentTrack?.id, proxyPort, store.audioQuality, store.videoQuality, currentStream?.videoUrl]);
-
-  // Sync openPlaylist with store updates
   const syncedOpenPlaylist = useMemo(() => {
     if (!openPlaylist) return null;
     return store.playlists.find((p) => p.id === openPlaylist.id) || openPlaylist;
   }, [openPlaylist, store.playlists]);
+
+  const nativeVideoStyle: React.CSSProperties =
+    !useEmbedFallback && playerMode === 'VIDEO' && videoSlotRect
+      ? {
+          position: 'fixed',
+          top: videoSlotRect.top,
+          left: videoSlotRect.left,
+          width: videoSlotRect.width,
+          height: videoSlotRect.height,
+          zIndex: videoSlotRect.zIndex,
+          borderRadius: 10,
+          backgroundColor: '#000',
+          objectFit: 'contain',
+        }
+      : {
+          position: 'fixed',
+          bottom: 0,
+          right: 0,
+          width: 1,
+          height: 1,
+          opacity: 0,
+          pointerEvents: 'none',
+        };
+
+  const embedIframeStyle: React.CSSProperties =
+    useEmbedFallback && playerMode === 'VIDEO' && videoSlotRect
+      ? {
+          position: 'fixed',
+          top: videoSlotRect.top,
+          left: videoSlotRect.left,
+          width: videoSlotRect.width,
+          height: videoSlotRect.height,
+          zIndex: videoSlotRect.zIndex,
+          border: 'none',
+          borderRadius: 10,
+          backgroundColor: '#000',
+        }
+      : {
+          position: 'fixed',
+          bottom: 0,
+          right: 0,
+          width: 1,
+          height: 1,
+          opacity: 0,
+          pointerEvents: 'none',
+          border: 'none',
+        };
 
   return (
     <YuriContext.Provider
@@ -854,12 +1091,15 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setOpenArtist,
         navigateToArtist,
         navigateToPlaylist,
+        globalSearchQuery,
+        setGlobalSearchQuery,
         queue,
         currentIndex,
         currentTrack,
         currentStream,
         isPlaying,
         isBuffering,
+        useEmbedFallback,
         positionMs,
         durationMs,
         volume,
@@ -875,8 +1115,6 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         nowPlayingOpen,
         setNowPlayingOpen,
         artworkTint,
-        proxyVideoUrl,
-        videoRef,
         playTrack,
         togglePlayPause,
         seekTo,
@@ -922,12 +1160,14 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshDiscordStatus,
       }}
     >
-      {/* Hidden/shared HTML5 video/audio element driven by Web Audio API */}
+      {/* Unified Native Video/Audio Element (automatically positioned over active video slot in VIDEO mode) */}
       <video
         ref={videoRef}
         crossOrigin="anonymous"
-        style={{ display: 'none' }}
+        playsInline
+        style={nativeVideoStyle}
         onTimeUpdate={(e) => {
+          if (useEmbedFallback) return;
           const ms = Math.floor(e.currentTarget.currentTime * 1000);
           setPositionMs(ms);
           if (loopA !== null && loopB !== null && loopB > loopA && ms >= loopB) {
@@ -935,13 +1175,37 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }}
         onLoadedMetadata={(e) => {
+          if (useEmbedFallback) return;
           const dur = e.currentTarget.duration;
           if (Number.isFinite(dur)) setDurationMs(Math.floor(dur * 1000));
         }}
-        onEnded={() => skipNext()}
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onError={() => {
+          if (currentTrack && !useEmbedFallback) {
+            activateEmbedFallback(currentTrack);
+          }
+        }}
+        onEnded={() => {
+          if (!useEmbedFallback) skipNext();
+        }}
+        onPlay={() => {
+          if (!useEmbedFallback) setIsPlaying(true);
+        }}
+        onPause={() => {
+          if (!useEmbedFallback) setIsPlaying(false);
+        }}
       />
+
+      {/* Unified YouTube IFrame Embed Fallback Player (seamless when direct stream is bot-checked) */}
+      {useEmbedFallback && embedUrl ? (
+        <iframe
+          ref={embedRef}
+          src={embedUrl}
+          allow="autoplay; encrypted-media; picture-in-picture"
+          allowFullScreen
+          style={embedIframeStyle}
+        />
+      ) : null}
+
       {children}
     </YuriContext.Provider>
   );

@@ -12,6 +12,7 @@ import { ArtistProfileScreen } from './screens/ArtistProfileScreen';
 import { FullPlayerModal } from './screens/FullPlayerModal';
 import { HomeScreen } from './screens/HomeScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
+import { LyricsScreen } from './screens/LyricsScreen';
 import { OnboardingScreen } from './screens/OnboardingScreen';
 import { PlaylistDetailScreen } from './screens/PlaylistDetailScreen';
 import { SearchScreen } from './screens/SearchScreen';
@@ -70,6 +71,8 @@ const MainShell: React.FC = () => {
         return <LibraryScreen />;
       case 'SETTINGS':
         return <SettingsScreen />;
+      case 'LYRICS':
+        return <LyricsScreen />;
     }
   };
 

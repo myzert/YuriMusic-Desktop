@@ -25,6 +25,8 @@ export const SearchScreen: React.FC = () => {
   const {
     palette,
     store,
+    globalSearchQuery,
+    setGlobalSearchQuery,
     playTrack,
     addToQueue,
     navigateToArtist,
@@ -34,11 +36,18 @@ export const SearchScreen: React.FC = () => {
     clearSearchHistory,
   } = useYuri();
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(globalSearchQuery);
   const [filter, setFilter] = useState<SearchFilter>('ALL');
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [results, setResults] = useState<SearchResults | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (globalSearchQuery && globalSearchQuery !== query) {
+      setQuery(globalSearchQuery);
+      runSearch(globalSearchQuery, filter);
+    }
+  }, [globalSearchQuery]);
 
   useEffect(() => {
     const trimmed = query.trim();

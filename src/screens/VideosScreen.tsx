@@ -53,7 +53,7 @@ export const VideosScreen: React.FC = () => {
       viewCountText: '',
     };
     setPlayerMode('VIDEO');
-    playTrack(track);
+    playTrack(track, undefined, undefined, true);
     setFullPlayerOpen(true);
     setVideoUrlInput('');
   };
@@ -138,7 +138,7 @@ export const VideosScreen: React.FC = () => {
               key={`${v.id}_${idx}`}
               onPress={() => {
                 setPlayerMode('VIDEO');
-                playTrack(v, videos, idx);
+                playTrack(v, videos, idx, true);
                 setFullPlayerOpen(true);
               }}
               activeOpacity={0.8}

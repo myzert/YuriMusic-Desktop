@@ -16,10 +16,10 @@ pub async fn get_synced_lyrics(
     artist: &str,
     lyrics_browse_id: Option<String>,
 ) -> LyricsResponse {
-    let bracket_re = Regex::new(r"\(.*?\)|\[.*?\]").unwrap();
+    let bracket_re = Regex::new(r"\(.*?\)|\[.*?\]|【.*?】").unwrap();
     let clean_title = bracket_re.replace_all(title, "").trim().to_string();
     let clean_artist = artist
-        .split([',', '•'])
+        .split([',', '•', '&'])
         .next()
         .unwrap_or(artist)
         .split("feat.")
@@ -28,41 +28,73 @@ pub async fn get_synced_lyrics(
         .trim()
         .to_string();
 
-    let raw_query = format!("{clean_title} {clean_artist}");
-    let query = urlencoding::encode(&raw_query);
-    let url = format!("https://lrclib.net/api/search?q={query}");
-
-    if let Ok(resp) = ytm.http.get(&url).header("User-Agent", USER_AGENT).send().await {
+    // 1. Try exact LRCLIB /api/get first
+    let enc_track = urlencoding::encode(&clean_title);
+    let enc_artist = urlencoding::encode(&clean_artist);
+    let get_url = format!("https://lrclib.net/api/get?track_name={enc_track}&artist_name={enc_artist}");
+    if let Ok(resp) = ytm.http.get(&get_url).header("User-Agent", USER_AGENT).send().await {
         if resp.status().is_success() {
-            if let Ok(arr) = resp.json::<Vec<Value>>().await {
-                for item in &arr {
-                    if let Some(synced) = item.get("syncedLyrics").and_then(|v| v.as_str()) {
-                        if !synced.trim().is_empty() {
-                            let parsed = parse_lrc(synced);
-                            if !parsed.is_empty() {
-                                return LyricsResponse {
-                                    synced: parsed,
-                                    plain: None,
-                                };
-                            }
-                        }
-                    }
-                }
-                if let Some(plain) = arr
-                    .first()
-                    .and_then(|o| o.get("plainLyrics"))
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    return LyricsResponse {
-                        synced: vec![],
-                        plain: Some(plain.to_string()),
-                    };
+            if let Ok(item) = resp.json::<Value>().await {
+                if let Some(res) = extract_lrclib_item(&item) {
+                    return res;
                 }
             }
         }
     }
 
+    // 2. Try LRCLIB /api/search with full clean title + artist, then split dual titles
+    let mut candidate_titles = vec![clean_title.clone()];
+    for sep in [" - ", " / ", "｜", " | "] {
+        if let Some((left, _)) = clean_title.split_once(sep) {
+            let trimmed = left.trim().to_string();
+            if !trimmed.is_empty() && !candidate_titles.contains(&trimmed) {
+                candidate_titles.push(trimmed);
+            }
+        }
+    }
+
+    let mut plain_fallback: Option<String> = None;
+    for cand in &candidate_titles {
+        let raw_query = format!("{cand} {clean_artist}");
+        let query = urlencoding::encode(&raw_query);
+        let url = format!("https://lrclib.net/api/search?q={query}");
+        if let Ok(resp) = ytm.http.get(&url).header("User-Agent", USER_AGENT).send().await {
+            if resp.status().is_success() {
+                if let Ok(arr) = resp.json::<Vec<Value>>().await {
+                    for item in &arr {
+                        if let Some(synced) = item.get("syncedLyrics").and_then(|v| v.as_str()) {
+                            if !synced.trim().is_empty() {
+                                let parsed = parse_lrc(synced);
+                                if !parsed.is_empty() {
+                                    return LyricsResponse {
+                                        synced: parsed,
+                                        plain: None,
+                                    };
+                                }
+                            }
+                        }
+                    }
+                    if plain_fallback.is_none() {
+                        plain_fallback = arr
+                            .first()
+                            .and_then(|o| o.get("plainLyrics"))
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(plain) = plain_fallback {
+        return LyricsResponse {
+            synced: vec![],
+            plain: Some(plain),
+        };
+    }
+
+    // 3. Fallback to YouTube Music lyrics browse endpoint
     let plain = if let Some(bid) = lyrics_browse_id {
         ytm.get_lyrics_ytm(&bid).await
     } else {
@@ -73,6 +105,29 @@ pub async fn get_synced_lyrics(
         synced: vec![],
         plain,
     }
+}
+
+fn extract_lrclib_item(item: &Value) -> Option<LyricsResponse> {
+    if let Some(synced) = item.get("syncedLyrics").and_then(|v| v.as_str()) {
+        if !synced.trim().is_empty() {
+            let parsed = parse_lrc(synced);
+            if !parsed.is_empty() {
+                return Some(LyricsResponse {
+                    synced: parsed,
+                    plain: None,
+                });
+            }
+        }
+    }
+    if let Some(plain) = item.get("plainLyrics").and_then(|v| v.as_str()) {
+        if !plain.trim().is_empty() {
+            return Some(LyricsResponse {
+                synced: vec![],
+                plain: Some(plain.to_string()),
+            });
+        }
+    }
+    None
 }
 
 pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
@@ -120,70 +175,100 @@ pub async fn translate_or_romanize(
         format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t")
     };
 
+    // Try batched request first
     let joined = lines.join("\n");
-    let Ok(resp) = http
-        .post(&url)
-        .header("User-Agent", "Mozilla/5.0")
-        .form(&[("q", joined.as_str())])
-        .send()
-        .await
-    else {
-        return lines;
-    };
-
-    let Ok(raw) = resp.text().await else {
-        return lines;
-    };
-    if !raw.starts_with('[') {
-        return lines;
-    }
-    let Ok(root) = serde_json::from_str::<Value>(&raw) else {
-        return lines;
-    };
-    let Some(sentences) = root.get(0).and_then(|v| v.as_array()) else {
-        return lines;
-    };
-
-    if romanize {
-        let mut sb = String::new();
-        for item in sentences {
-            if let Some(arr) = item.as_array() {
-                if arr.first().map(|v| v.is_null()).unwrap_or(false) {
-                    if let Some(src_translit) = arr.get(3).and_then(|v| v.as_str()) {
-                        sb.push_str(src_translit);
+    if let Some(sentences) = fetch_gt_sentences(http, &url, &joined).await {
+        if romanize {
+            let mut sb = String::new();
+            for item in &sentences {
+                if let Some(arr) = item.as_array() {
+                    if arr.first().map(|v| v.is_null()).unwrap_or(false) {
+                        if let Some(src_translit) = arr.get(3).and_then(|v| v.as_str()) {
+                            sb.push_str(src_translit);
+                        }
                     }
                 }
             }
+            let split: Vec<String> = sb.lines().map(|s| s.trim().to_string()).collect();
+            if split.len() == lines.len() {
+                return split;
+            }
+        } else {
+            let mut out = Vec::new();
+            let mut current = String::new();
+            for item in &sentences {
+                let Some(arr) = item.as_array() else { continue };
+                let Some(trans) = arr.first().and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let orig = arr.get(1).and_then(|v| v.as_str()).unwrap_or("");
+                current.push_str(&trans.replace('\n', " "));
+                if orig.ends_with('\n') || trans.ends_with('\n') {
+                    out.push(current.trim().to_string());
+                    current.clear();
+                }
+            }
+            if !current.trim().is_empty() {
+                out.push(current.trim().to_string());
+            }
+            if out.len() == lines.len() {
+                return out;
+            }
         }
-        let split: Vec<String> = sb.lines().map(|s| s.trim().to_string()).collect();
-        if split.len() == lines.len() {
-            return split;
-        }
-        return lines;
     }
 
-    let mut out = Vec::new();
-    let mut current = String::new();
-    for item in sentences {
-        let Some(arr) = item.as_array() else { continue };
-        let Some(trans) = arr.first().and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let orig = arr.get(1).and_then(|v| v.as_str()).unwrap_or("");
-        current.push_str(&trans.replace('\n', " "));
-        if orig.ends_with('\n') || trans.ends_with('\n') {
-            out.push(current.trim().to_string());
-            current.clear();
-        }
+    // Per-line parallel fallback when batch alignment differs
+    let mut final_out = Vec::with_capacity(lines.len());
+    for chunk in lines.chunks(6) {
+        let futs = chunk.iter().map(|line| async {
+            if line.trim().is_empty() {
+                return line.clone();
+            }
+            let Some(sentences) = fetch_gt_sentences(http, &url, line).await else {
+                return line.clone();
+            };
+            if romanize {
+                let mut r = String::new();
+                for item in &sentences {
+                    if let Some(arr) = item.as_array() {
+                        if arr.first().map(|v| v.is_null()).unwrap_or(false) {
+                            if let Some(src_translit) = arr.get(3).and_then(|v| v.as_str()) {
+                                r.push_str(src_translit);
+                            }
+                        }
+                    }
+                }
+                if r.trim().is_empty() { line.clone() } else { r.trim().to_string() }
+            } else {
+                let mut t = String::new();
+                for item in &sentences {
+                    if let Some(s) = item.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
+                        t.push_str(s);
+                    }
+                }
+                if t.trim().is_empty() { line.clone() } else { t.trim().to_string() }
+            }
+        });
+        let chunk_res = futures_util::future::join_all(futs).await;
+        final_out.extend(chunk_res);
     }
-    if !current.trim().is_empty() {
-        out.push(current.trim().to_string());
+    final_out
+}
+
+async fn fetch_gt_sentences(http: &Client, url: &str, text: &str) -> Option<Vec<Value>> {
+    let resp = http
+        .post(url)
+        .header("User-Agent", "Mozilla/5.0")
+        .form(&[("q", text)])
+        .send()
+        .await
+        .ok()?;
+    let raw = resp.text().await.ok()?;
+    if !raw.starts_with('[') {
+        return None;
     }
-    if out.len() == lines.len() {
-        out
-    } else {
-        lines
-    }
+    let root = serde_json::from_str::<Value>(&raw).ok()?;
+    root.get(0).and_then(|v| v.as_array()).cloned()
 }
 
 pub async fn import_playlist_from_url(ytm: &InnerTubeClient, raw_url: &str) -> Option<YuriPlaylist> {

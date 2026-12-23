@@ -78,25 +78,11 @@ export const FullPlayerModal: React.FC = () => {
     setSleepTimer,
     navigateToArtist,
     artworkTint,
-    proxyVideoUrl,
   } = useYuri();
 
   const [rightTab, setRightTab] = useState<RightTab>('LYRICS');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
-  const modalVideoRef = useRef<HTMLVideoElement>(null);
-
-  useEffect(() => {
-    const mv = modalVideoRef.current;
-    if (!mv || playerMode !== 'VIDEO' || !fullPlayerOpen) return;
-    if (Math.abs(mv.currentTime * 1000 - positionMs) > 900) {
-      mv.currentTime = positionMs / 1000;
-    }
-    if (isPlaying && mv.paused) {
-      mv.play().catch(() => {});
-    } else if (!isPlaying && !mv.paused) {
-      mv.pause();
-    }
-  }, [isPlaying, positionMs, playerMode, fullPlayerOpen]);
+  const activeLyricRef = useRef<HTMLDivElement>(null);
 
   // Sync active lyric line index
   const activeLyricIdx = useMemo(() => {
@@ -108,6 +94,12 @@ export const FullPlayerModal: React.FC = () => {
     }
     return idx;
   }, [syncedLyrics, positionMs]);
+
+  useEffect(() => {
+    if (activeLyricIdx >= 0 && activeLyricRef.current && rightTab === 'LYRICS' && fullPlayerOpen) {
+      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeLyricIdx, rightTab, fullPlayerOpen]);
 
   if (!fullPlayerOpen || !currentTrack) return null;
 
@@ -176,26 +168,18 @@ export const FullPlayerModal: React.FC = () => {
         <View style={styles.body}>
           {/* Left column: Artwork / Video + Controls */}
           <View style={styles.leftCol}>
-            {playerMode === 'VIDEO' && proxyVideoUrl ? (
+            {playerMode === 'VIDEO' ? (
               <div
+                id="yuri-video-slot-full"
                 style={{
                   width: '100%',
-                  maxWidth: 460,
+                  maxWidth: 480,
                   aspectRatio: '16 / 9',
                   borderRadius: 12,
                   overflow: 'hidden',
                   backgroundColor: '#000',
                 }}
-              >
-                <video
-                  ref={modalVideoRef}
-                  src={proxyVideoUrl}
-                  autoPlay={isPlaying}
-                  muted
-                  playsInline
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                />
-              </div>
+              />
             ) : (
               <Image
                 source={{ uri: getHighResThumbnail(currentTrack) }}
@@ -393,24 +377,28 @@ export const FullPlayerModal: React.FC = () => {
                       const active = idx === activeLyricIdx;
                       const display = translatedLines?.[idx] || line.text;
                       return (
-                        <TouchableOpacity
+                        <div
                           key={`${line.timeMs}_${idx}`}
-                          onPress={() => seekTo(line.timeMs)}
-                          onLongPress={() => {
-                            if (store.copyLyricsEnabled) copyText(display, 'Copied line');
-                          }}
-                          style={{ paddingVertical: 8 }}
+                          ref={active ? activeLyricRef : undefined}
                         >
-                          <Text
-                            style={{
-                              color: active ? palette.accent : palette.muted,
-                              fontSize: (active ? 20 : 16) * fontScale,
-                              fontWeight: active ? '900' : '600',
+                          <TouchableOpacity
+                            onPress={() => seekTo(line.timeMs)}
+                            onLongPress={() => {
+                              if (store.copyLyricsEnabled) copyText(display, 'Copied line');
                             }}
+                            style={{ paddingVertical: 8 }}
                           >
-                            {display}
-                          </Text>
-                        </TouchableOpacity>
+                            <Text
+                              style={{
+                                color: active ? palette.accent : palette.muted,
+                                fontSize: (active ? 20 : 16) * fontScale,
+                                fontWeight: active ? '900' : '600',
+                              }}
+                            >
+                              {display}
+                            </Text>
+                          </TouchableOpacity>
+                        </div>
                       );
                     })
                   ) : plainLyrics ? (
