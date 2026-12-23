@@ -263,13 +263,29 @@ export const TrackRow: React.FC<{
 };
 
 export const TopBar: React.FC = () => {
-  const { palette, openArtist, openPlaylist, setOpenArtist, setOpenPlaylist, store, updateStore } =
-    useYuri();
+  const {
+    palette,
+    activeTab,
+    setActiveTab,
+    openArtist,
+    openPlaylist,
+    setOpenArtist,
+    setOpenPlaylist,
+    store,
+    updateStore,
+  } = useYuri();
   const canGoBack = Boolean(openArtist || openPlaylist);
 
+  const goTab = (tab: 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS') => {
+    setOpenArtist(null);
+    setOpenPlaylist(null);
+    setActiveTab(tab);
+  };
+
   return (
-    <View style={[styles.topBar, { backgroundColor: palette.background }]}>
+    <View style={[styles.spotifyHeader, { backgroundColor: palette.background }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Image source={{ uri: launcherIcon }} style={{ width: 32, height: 32, borderRadius: 16 }} />
         {canGoBack && (
           <TouchableOpacity
             onPress={() => {
@@ -281,20 +297,79 @@ export const TopBar: React.FC = () => {
             <ChevronLeft size={18} color={palette.ink} />
           </TouchableOpacity>
         )}
-        {store.privateSession && <BrutalistSticker label="PRIVATE SESSION" />}
+      </View>
+
+      {/* Spotify PC Center: Home circle + Search pill */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, maxWidth: 520, marginHorizontal: 16 }}>
+        <TouchableOpacity
+          onPress={() => goTab('HOME')}
+          style={[
+            styles.homeCircleBtn,
+            {
+              backgroundColor:
+                activeTab === 'HOME' && !openArtist && !openPlaylist
+                  ? palette.surfaceContainerHighest
+                  : palette.surfaceContainerHigh,
+            },
+          ]}
+        >
+          <Home size={20} color={activeTab === 'HOME' ? palette.ink : palette.muted} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => goTab('SEARCH')}
+          activeOpacity={0.85}
+          style={[
+            styles.globalSearchPill,
+            {
+              backgroundColor: palette.surfaceContainerHigh,
+              borderColor: activeTab === 'SEARCH' ? palette.ink : 'transparent',
+              borderWidth: 1,
+            },
+          ]}
+        >
+          <Search size={18} color={palette.muted} />
+          <Text style={{ color: palette.muted, fontSize: 13, fontWeight: '600', marginLeft: 10 }}>
+            What do you want to play?
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {store.privateSession && <BrutalistSticker label="PRIVATE" />}
         <TouchableOpacity
-          onPress={() => updateStore((p) => ({ ...p, isMangaLight: !p.isMangaLight }))}
+          onPress={() => goTab('VIDEOS')}
           style={[
             styles.m3Chip,
-            { backgroundColor: palette.surfaceContainerHigh, borderColor: palette.outlineVariant },
+            {
+              backgroundColor:
+                activeTab === 'VIDEOS' ? palette.primary : palette.surfaceContainerHigh,
+            },
           ]}
         >
-          <Text style={{ color: palette.ink, fontSize: 11, fontWeight: '700' }}>
-            {store.isMangaLight ? 'Manga Paper' : 'Dark Ink'}
+          <Text
+            style={{
+              color: activeTab === 'VIDEOS' ? palette.onPrimary : palette.ink,
+              fontSize: 12,
+              fontWeight: '700',
+            }}
+          >
+            Videos
           </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => updateStore((p) => ({ ...p, isMangaLight: !p.isMangaLight }))}
+          style={[styles.m3Chip, { backgroundColor: palette.surfaceContainerHigh }]}
+        >
+          <Text style={{ color: palette.ink, fontSize: 12, fontWeight: '700' }}>
+            {store.isMangaLight ? 'Light' : 'Dark'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => goTab('SETTINGS')}
+          style={[styles.circleIconBtn, { backgroundColor: palette.surfaceContainerHigh }]}
+        >
+          <Settings size={16} color={activeTab === 'SETTINGS' ? palette.primary : palette.ink} />
         </TouchableOpacity>
       </View>
     </View>
@@ -306,41 +381,12 @@ export const Sidebar: React.FC = () => {
     palette,
     activeTab,
     setActiveTab,
-    openArtist,
-    openPlaylist,
     setOpenArtist,
     setOpenPlaylist,
     store,
     navigateToPlaylist,
     createPlaylist,
   } = useYuri();
-
-  const navItems: {
-    key: 'HOME' | 'SEARCH' | 'VIDEOS' | 'SETTINGS';
-    label: string;
-    icon: (active: boolean) => React.ReactNode;
-  }[] = [
-    {
-      key: 'HOME',
-      label: 'Home',
-      icon: (a) => <Home size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
-    },
-    {
-      key: 'SEARCH',
-      label: 'Search',
-      icon: (a) => <Search size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
-    },
-    {
-      key: 'VIDEOS',
-      label: 'Videos',
-      icon: (a) => <Video size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
-    },
-    {
-      key: 'SETTINGS',
-      label: 'Settings',
-      icon: (a) => <Settings size={19} color={a ? palette.onPrimaryContainer : palette.muted} />,
-    },
-  ];
 
   const handleTab = (tab: 'HOME' | 'SEARCH' | 'VIDEOS' | 'LIBRARY' | 'SETTINGS') => {
     setOpenArtist(null);
@@ -350,52 +396,7 @@ export const Sidebar: React.FC = () => {
 
   return (
     <View style={styles.sidebarShell}>
-      {/* Card 1: Brand + Primary Navigation (Spotify PC + Material 3) */}
-      <View style={[styles.sidebarCard, { backgroundColor: palette.surfaceContainerLow }]}>
-        <View style={styles.brandHeader}>
-          <Image source={{ uri: launcherIcon }} style={styles.brandLogo} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: palette.ink, fontSize: 16, fontWeight: '900', letterSpacing: -0.4 }}>
-              YuriMusic
-            </Text>
-            <Text style={{ color: palette.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 }}>
-              MATERIAL 3 • PC
-            </Text>
-          </View>
-        </View>
-
-        <View style={{ gap: 4 }}>
-          {navItems.map((item) => {
-            const active = activeTab === item.key && !openPlaylist && !openArtist;
-            return (
-              <TouchableOpacity
-                key={item.key}
-                onPress={() => handleTab(item.key)}
-                style={[
-                  styles.navPill,
-                  {
-                    backgroundColor: active ? palette.primaryContainer : 'transparent',
-                  },
-                ]}
-              >
-                {item.icon(active)}
-                <Text
-                  style={{
-                    color: active ? palette.onPrimaryContainer : palette.ink,
-                    fontSize: 14,
-                    fontWeight: active ? '800' : '600',
-                    marginLeft: 12,
-                  }}
-                >
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* Card 2: Your Library (Spotify PC style) */}
+      {/* Your Library (Spotify PC left panel) */}
       <View
         style={[
           styles.sidebarCard,
@@ -873,10 +874,31 @@ export const MiniPlayerBar: React.FC<{ isMobile?: boolean }> = ({ isMobile }) =>
 
 const styles = StyleSheet.create({
   sidebarShell: {
-    width: 262,
+    width: 280,
     gap: 8,
     paddingLeft: 8,
-    paddingTop: 8,
+  },
+  spotifyHeader: {
+    height: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+  },
+  homeCircleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  globalSearchPill: {
+    flex: 1,
+    height: 42,
+    borderRadius: 21,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
   },
   sidebarCard: {
     borderRadius: 16,
@@ -941,9 +963,8 @@ const styles = StyleSheet.create({
   },
   nowPlayingPanel: {
     width: 296,
-    borderRadius: 16,
+    borderRadius: 12,
     marginRight: 8,
-    marginTop: 8,
     overflow: 'hidden',
   },
   npCard: {

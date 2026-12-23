@@ -91,7 +91,7 @@ export const HomeScreen: React.FC = () => {
             {greeting}
           </Text>
           <Text style={{ color: palette.muted, fontSize: 13, marginTop: 2 }}>
-            Ad-free YouTube Music • Material 3
+            Ad-free YouTube Music
           </Text>
         </View>
         <TouchableOpacity

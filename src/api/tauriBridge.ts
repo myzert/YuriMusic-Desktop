@@ -19,6 +19,8 @@ import type {
 } from '../types/models';
 
 export const tauriApi = {
+  getStreamProxyPort: () => invoke<number>('get_stream_proxy_port'),
+
   fetchHome: (artists: string[], genres: string[]) =>
     invoke<HomeShelf[]>('fetch_home', { artists, genres }),
 

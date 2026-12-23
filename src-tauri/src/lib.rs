@@ -3,7 +3,9 @@ mod innertube;
 mod lyrics_importer;
 mod models;
 mod storage;
+mod stream_proxy;
 
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -19,6 +21,12 @@ use models::{
 pub struct AppState {
     pub ytm: Arc<InnerTubeClient>,
     pub discord: Arc<DiscordRpcManager>,
+    pub proxy_port: Arc<AtomicU16>,
+}
+
+#[tauri::command]
+fn get_stream_proxy_port(state: State<'_, AppState>) -> u16 {
+    state.proxy_port.load(Ordering::Relaxed)
 }
 
 #[tauri::command]
@@ -202,15 +210,29 @@ async fn delete_downloaded_track(file_path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let ytm = Arc::new(InnerTubeClient::new());
+    let proxy_port = Arc::new(AtomicU16::new(0));
+    let ytm_for_proxy = ytm.clone();
+    let port_for_proxy = proxy_port.clone();
+
     let state = AppState {
-        ytm: Arc::new(InnerTubeClient::new()),
+        ytm,
         discord: Arc::new(DiscordRpcManager::new()),
+        proxy_port,
     };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .setup(move |_app| {
+            tauri::async_runtime::spawn(async move {
+                let port = stream_proxy::start_stream_proxy(ytm_for_proxy).await;
+                port_for_proxy.store(port, Ordering::Relaxed);
+            });
+            Ok(())
+        })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
+            get_stream_proxy_port,
             fetch_home,
             fetch_video_home,
             search_music,

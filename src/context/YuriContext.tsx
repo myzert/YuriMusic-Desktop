@@ -189,6 +189,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [selectedSubtitleIdx, setSelectedSubtitleIdx] = useState(-1);
   const [downloadingIds, setDownloadingIds] = useState<Record<string, boolean>>({});
   const [discordStatus, setDiscordStatus] = useState<DiscordStatusResponse>({ state: 'disconnected' });
+  const [proxyPort, setProxyPort] = useState<number>(0);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -217,7 +218,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [currentTrack?.id]);
 
-  // Load persisted store on mount
+  // Load persisted store and local stream proxy port on mount
   useEffect(() => {
     tauriApi
       .readLocalStore()
@@ -232,6 +233,18 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
       .catch(() => {})
       .finally(() => setStoreLoaded(true));
+
+    let attempts = 0;
+    const pollPort = () => {
+      tauriApi
+        .getStreamProxyPort()
+        .then((p) => {
+          if (p > 0) setProxyPort(p);
+          else if (attempts++ < 10) window.setTimeout(pollPort, 200);
+        })
+        .catch(() => {});
+    };
+    pollPort();
   }, []);
 
   const updateStore = useCallback((updater: (prev: PersistedStore) => PersistedStore) => {
@@ -425,12 +438,24 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (offline && playerMode === 'AUDIO') {
           mediaUrl = tauriApi.toAssetUrl(offline.filePath);
         } else {
+          let activePort = proxyPort;
+          if (!activePort) {
+            activePort = await tauriApi.getStreamProxyPort().catch(() => 0);
+            if (activePort > 0) setProxyPort(activePort);
+          }
+
           stream = await tauriApi.resolveStreams(track.id, store.audioQuality, store.videoQuality);
           setCurrentStream(stream);
-          mediaUrl =
-            playerMode === 'VIDEO'
-              ? stream?.videoUrl || stream?.audioUrl || null
-              : stream?.audioUrl || stream?.videoUrl || null;
+
+          if (activePort > 0) {
+            const modeStr = playerMode === 'VIDEO' ? 'video' : 'audio';
+            mediaUrl = `http://127.0.0.1:${activePort}/stream?id=${encodeURIComponent(track.id)}&mode=${modeStr}&aq=${store.audioQuality}&vq=${store.videoQuality}`;
+          } else {
+            mediaUrl =
+              playerMode === 'VIDEO'
+                ? stream?.videoUrl || stream?.audioUrl || null
+                : stream?.audioUrl || stream?.videoUrl || null;
+          }
         }
 
         if (mediaUrl && videoRef.current) {
@@ -477,11 +502,13 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Switch between AUDIO and VIDEO mode seamlessly
   useEffect(() => {
-    if (!currentTrack || !currentStream || !videoRef.current) return;
+    if (!currentTrack || !videoRef.current) return;
     const url =
-      playerMode === 'VIDEO'
-        ? currentStream.videoUrl || currentStream.audioUrl
-        : currentStream.audioUrl || currentStream.videoUrl;
+      proxyPort > 0
+        ? `http://127.0.0.1:${proxyPort}/stream?id=${encodeURIComponent(currentTrack.id)}&mode=${playerMode === 'VIDEO' ? 'video' : 'audio'}&aq=${store.audioQuality}&vq=${store.videoQuality}`
+        : playerMode === 'VIDEO'
+        ? currentStream?.videoUrl || currentStream?.audioUrl
+        : currentStream?.audioUrl || currentStream?.videoUrl;
     if (!url || videoRef.current.src === url) return;
     const pos = videoRef.current.currentTime;
     const wasPlaying = !videoRef.current.paused;
@@ -490,7 +517,7 @@ export const YuriProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (wasPlaying) {
       videoRef.current.play().catch(() => {});
     }
-  }, [playerMode, currentStream, currentTrack?.id]);
+  }, [playerMode, currentStream, currentTrack?.id, proxyPort, store.audioQuality, store.videoQuality]);
 
   const togglePlayPause = useCallback(() => {
     const el = videoRef.current;

@@ -630,6 +630,8 @@ impl InnerTubeClient {
             }
         }
 
+        let mut audio_mp4_url: Option<String> = None;
+        let mut best_mp4_bitrate: u64 = 0;
         let mut audio_url: Option<String> = None;
         let mut best_audio_bitrate: u64 = 0;
         let mut fallback_audio_url: Option<String> = None;
@@ -649,6 +651,10 @@ impl InnerTubeClient {
                 let h = f.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
 
                 if mime.starts_with("audio/") && !url.is_empty() {
+                    if mime.starts_with("audio/mp4") && bitrate <= max_audio_bps && bitrate >= best_mp4_bitrate {
+                        best_mp4_bitrate = bitrate;
+                        audio_mp4_url = Some(url.to_string());
+                    }
                     if bitrate <= max_audio_bps && bitrate >= best_audio_bitrate {
                         best_audio_bitrate = bitrate;
                         audio_url = Some(url.to_string());
@@ -664,7 +670,10 @@ impl InnerTubeClient {
             }
         }
 
-        let selected_audio = audio_url.or(fallback_audio_url).or_else(|| muxed_url.clone());
+        let selected_audio = audio_mp4_url
+            .or(audio_url)
+            .or(fallback_audio_url)
+            .or_else(|| muxed_url.clone());
         let video_details = json.get("videoDetails");
         let duration_ms = video_details
             .and_then(|v| v.get("lengthSeconds"))

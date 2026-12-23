@@ -75,6 +75,7 @@ const MainShell: React.FC = () => {
 
   return (
     <View style={[styles.appRoot, { backgroundColor: palette.background }]}>
+      {!isMobile && <TopBar />}
       <View style={styles.workspace}>
         {!isMobile && <Sidebar />}
         <View
@@ -82,13 +83,11 @@ const MainShell: React.FC = () => {
             styles.centerShell,
             {
               backgroundColor: palette.surfaceContainerLow,
-              borderRadius: isMobile ? 0 : 16,
-              margin: isMobile ? 0 : 8,
-              marginBottom: 0,
+              borderRadius: isMobile ? 0 : 10,
+              marginHorizontal: isMobile ? 0 : 8,
             },
           ]}
         >
-          <TopBar />
           <View style={styles.contentArea}>{renderMainContent()}</View>
         </View>
         {showRightPanel && <NowPlayingPanel />}
