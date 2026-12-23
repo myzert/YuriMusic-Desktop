@@ -306,6 +306,8 @@ export const Sidebar: React.FC = () => {
     palette,
     activeTab,
     setActiveTab,
+    openArtist,
+    openPlaylist,
     setOpenArtist,
     setOpenPlaylist,
     store,
