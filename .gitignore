@@ -1,0 +1,13 @@
+# Dependencies
+node_modules/
+dist/
+dist-ssr/
+
+# Tauri / Rust
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

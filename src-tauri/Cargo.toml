@@ -1,0 +1,27 @@
+[package]
+name = "yurimusic-desktop"
+version = "1.0.0"
+description = "YuriMusic Desktop - YouTube Music player built with React Native and Tauri v2"
+authors = ["myzert"]
+license = "GPL-3.0-or-later"
+edition = "2021"
+
+[lib]
+name = "yurimusic_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+regex = "1"
+urlencoding = "2"
+dirs = "5"
