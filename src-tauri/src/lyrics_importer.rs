@@ -28,7 +28,8 @@ pub async fn get_synced_lyrics(
         .trim()
         .to_string();
 
-    let query = urlencoding::encode(&format!("{clean_title} {clean_artist}"));
+    let raw_query = format!("{clean_title} {clean_artist}");
+    let query = urlencoding::encode(&raw_query);
     let url = format!("https://lrclib.net/api/search?q={query}");
 
     if let Ok(resp) = ytm.http.get(&url).header("User-Agent", USER_AGENT).send().await {
